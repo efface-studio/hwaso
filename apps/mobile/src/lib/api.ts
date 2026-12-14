@@ -1,103 +1,110 @@
 import { ApiError, createApiClient } from '@shop/api-client';
 import { withDemo } from '@/demo/demo-fetch';
-import { EPHEMERAL_KEY, REFRESH_KEY, useAuthStore } from '@/stores/auth';
+import { EPHEMERAL_KEY, REFRESH_KEY, sessionStorageQueue, useAuthStore } from '@/stores/auth';
 import { env } from './env';
-import { biometricKey, requestReauth } from './reauth';
+import { biometricKey, requestReauth, useReauth } from './reauth';
+import { createRevoker } from './revoke';
 import { secure } from './secure';
 import { uploadAwareFetch } from './upload-fetch';
 
-let inflight: Promise<string | null> | null = null;
-/** 앱 시작이 refresh 응답에 오래 묶이지 않게 (서버가 답하지 않으면 5초 뒤 포기) */
-const REFRESH_TIMEOUT_MS = 5_000;
+let inflight: { version: number; promise: Promise<string | null> } | null = null;
+const sessionVersion = () => useAuthStore.getState().version;
 
-/** refresh 는 동시에 한 번만 (토큰 회전 재사용 탐지 오작동 방지) */
-export function refreshAccessToken(): Promise<string | null> {
-  inflight ??= doRefresh().finally(() => {
-    inflight = null;
-  });
-  return inflight;
-}
-
-async function doRefresh(): Promise<string | null> {
-  const token = await secure.get(REFRESH_KEY);
-  if (!token) {
-    useAuthStore.getState().markReady();
-    return null;
-  }
-  // React Native 의 AbortSignal 에는 timeout() 이 없어 직접 끊는다
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), REFRESH_TIMEOUT_MS);
+// React Native 에서 AbortSignal.timeout 을 지원하지 않는 버전도 있다.
+async function withTimeout<T>(run: (signal: AbortSignal) => Promise<T>) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5_000);
   try {
-    const tokens = await api.auth.refresh(token, ctrl.signal);
-    await useAuthStore.getState().setSession(tokens);
-    return tokens.accessToken;
-  } catch (e) {
-    // 서버가 토큰을 거절했을 때만 세션을 지운다. 네트워크 오류·시간 초과는 refresh 토큰을 남겨 다음에 다시 시도
-    if (e instanceof ApiError && (e.status === 401 || e.status === 403))
-      await useAuthStore.getState().clear();
-    else useAuthStore.getState().markReady();
-    return null;
+    return await run(controller.signal);
   } finally {
     clearTimeout(timer);
   }
 }
 
-export const api = createApiClient({
-  baseUrl: env.apiUrl,
-  credentials: 'omit',
-  getAccessToken: () => useAuthStore.getState().accessToken,
-  refresh: refreshAccessToken,
-  // 결제·정산 계좌 변경 등에서 서버가 본인 확인을 요구하면 확인 창을 띄우고 같은 요청을 다시 보낸다
-  reauth: requestReauth,
-  // 서버가 꺼져 있을 때 기록한 관리자 계정으로 시연 (개발·시연 빌드에서만)
-  // 사진 업로드(FormData)는 XHR 로 — expo/fetch 가 RN 식 파일 첨부를 못 보낸다 (lib/upload-fetch.ts)
-  fetch: withDemo(uploadAwareFetch),
-});
+/** 같은 세션은 동시에 한 번만 갱신한다. 다른 계정의 진행 중인 요청은 기다리지 않는다. */
+export function refreshAccessToken(): Promise<string | null> {
+  const version = sessionVersion();
+  if (inflight?.version === version) return inflight.promise;
+  const promise = doRefresh(version).finally(() => {
+    if (inflight?.promise === promise) inflight = null;
+  });
+  inflight = { version, promise };
+  return promise;
+}
 
-/** 끝내지 못한(오프라인) 이전 세션 — 다음 실행 때 다시 서버 로그아웃을 보낸다 */
-const REVOKE_KEY = 'hwaso.session.revoke';
-
-async function revokeLeftover(refreshToken: string, pushToken?: string) {
+async function doRefresh(version: number): Promise<string | null> {
+  const { user } = useAuthStore.getState();
+  if (!user && version !== 0) return null;
   try {
-    await api.auth.logout(refreshToken, pushToken);
-    await secure.remove(REVOKE_KEY);
-  } catch {
-    await secure.set(REVOKE_KEY, JSON.stringify({ refreshToken, pushToken })).catch(() => undefined);
+    const [token, ephemeral] = await sessionStorageQueue(() =>
+      Promise.all([secure.get(REFRESH_KEY), user ? null : secure.get(EPHEMERAL_KEY)]),
+    );
+    if (version !== sessionVersion()) return null;
+    if (ephemeral) {
+      await logout();
+      return null;
+    }
+    if (!token) return null;
+    const tokens = await withTimeout((signal) => api.auth.refresh(token, signal));
+    if (version !== sessionVersion()) return null;
+    if (user && user.id !== tokens.user.id) {
+      await clearDeviceSession();
+      return null;
+    }
+    await useAuthStore.getState().setSession(tokens, version);
+    return version === sessionVersion() ? tokens.accessToken : null;
+  } catch (e) {
+    // 네트워크 오류·시간 초과는 다음에 다시 시도한다.
+    if (version === sessionVersion() && e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+      await clearDeviceSession();
+    }
+    return null;
   }
 }
 
-/**
- * 앱 시작 때 한 번: 저장된 세션을 이어 쓴다.
- * 자동 로그인을 끄고 로그인한 세션이면 이어 쓰지 않는다 — 기기에서 지우고, 서버 세션과 이 기기 푸시도 끝낸다
- * (로그아웃 요청은 기다리지 않는다. 오프라인이면 다음 실행 때 다시 보낸다)
- */
+const transport = {
+  baseUrl: env.apiUrl,
+  // 사진 업로드는 XHR, 시연 데이터는 개발·시연 빌드에서만 사용한다.
+  fetch: withDemo(uploadAwareFetch),
+};
+export const api = createApiClient({
+  ...transport,
+  credentials: 'omit',
+  getAccessToken: () => useAuthStore.getState().accessToken,
+  getSessionVersion: sessionVersion,
+  refresh: refreshAccessToken,
+  reauth: requestReauth,
+});
+
+useAuthStore.subscribe((state, previous) => {
+  if (state.version === previous.version) return;
+  api.setReauthToken(null);
+  useReauth.getState().pending?.(null);
+});
+
+// 오프라인에서 보류된 로그아웃에 새 계정의 access·재인증 토큰이 실리지 않도록 분리한다.
+const anonymous = createApiClient({ ...transport, credentials: 'omit', getAccessToken: () => null });
+const revoker = createRevoker(secure, (refresh, push) =>
+  withTimeout((signal) => anonymous.auth.logout(refresh, push, signal)),
+);
+
 export async function restoreSession(): Promise<void> {
-  const leftover = await secure.get(REVOKE_KEY);
-  if (leftover) {
-    try {
-      const prev = JSON.parse(leftover) as { refreshToken: string; pushToken?: string };
-      void revokeLeftover(prev.refreshToken, prev.pushToken);
-    } catch {
-      await secure.remove(REVOKE_KEY);
-    }
-  }
-  if (await secure.get(EPHEMERAL_KEY)) {
-    const token = await secure.get(REFRESH_KEY);
-    const push = await import('./push').then((m) => m.takeSavedPushToken()).catch(() => null);
-    await useAuthStore.getState().clear();
-    if (token) void revokeLeftover(token, push ?? undefined);
-    return;
-  }
+  void revoker.retry();
   await refreshAccessToken();
+  useAuthStore.getState().markReady();
+}
+
+/** 탈퇴·세션 만료 때도 이 기기의 본인 확인 키와 푸시 리스너까지 정리한다. */
+export async function clearDeviceSession() {
+  const [refreshToken, pushToken] = await Promise.all([
+    useAuthStore.getState().clear(),
+    import('./push').then((m) => m.takeSavedPushToken()).catch(() => null),
+    biometricKey.clear().catch(() => undefined),
+  ]);
+  return { refreshToken, pushToken };
 }
 
 export async function logout() {
-  // 이 기기 푸시 해제 (순환 참조를 피해 동적 import)
-  await import('./push').then((m) => m.unregisterPush()).catch(() => undefined);
-  const token = await secure.get(REFRESH_KEY);
-  await api.auth.logout(token ?? undefined).catch(() => undefined);
-  // 이 기기의 생체 인증 본인 확인 키도 지운다 (서버는 세션과 함께 폐기)
-  await biometricKey.clear();
-  api.setReauthToken(null);
-  await useAuthStore.getState().clear();
+  const { refreshToken, pushToken } = await clearDeviceSession();
+  if (refreshToken) await revoker.revoke(refreshToken, pushToken ?? undefined);
 }

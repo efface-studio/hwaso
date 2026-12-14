@@ -191,7 +191,7 @@ export default function RootLayout() {
   // 저장된 설정·로그인 상태를 복구한다 (복구가 끝나야 스플래시가 사라진다)
   useEffect(() => {
     void usePrefs.getState().hydrate();
-    void restoreSession().finally(() => useAuthStore.getState().markReady());
+    void restoreSession().catch(() => useAuthStore.getState().markReady());
   }, []);
   // 네이티브 스플래시는 애니메이션 스플래시가 첫 프레임을 그린 뒤 내린다 (테마를 알아야 하므로 설정 복구 후)
   const splashDone = useLaunch((s) => s.splashDone);

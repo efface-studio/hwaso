@@ -11,9 +11,8 @@ import { FormScroll } from '@/components/ui/form-scroll';
 import { Text } from '@/components/ui/text';
 import i18n from '@/i18n';
 import { label } from '@/i18n/labels';
-import { api } from '@/lib/api';
+import { api, clearDeviceSession } from '@/lib/api';
 import { OAuthCancelled, socialDeleteProof } from '@/lib/oauth';
-import { unregisterPush } from '@/lib/push';
 import { useAuthStore } from '@/stores/auth';
 import { useTheme } from '@/theme';
 
@@ -88,8 +87,7 @@ export default function DeleteAccountScreen() {
         await api.auth.deleteAccount({ verificationToken });
       }
       // 탈퇴가 확정된 뒤에만 이 기기의 토큰을 정리한다 (서버 쪽 토큰은 탈퇴와 함께 삭제된다)
-      await unregisterPush();
-      await useAuthStore.getState().clear();
+      await clearDeviceSession();
       router.replace('/home');
       Alert.alert(tr('deleteAccount.doneTitle'), tr('deleteAccount.doneMessage'));
     } catch (e) {

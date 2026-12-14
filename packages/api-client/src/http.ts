@@ -37,6 +37,8 @@ export interface HttpConfig {
   /** 예: https://api.shop.efface.dev/api/v1 */
   baseUrl: string;
   getAccessToken: () => string | null;
+  /** 로그인·로그아웃마다 바뀌며, 같은 세션의 access 토큰 갱신 때는 유지한다. */
+  getSessionVersion?: () => number;
   /** 새 access 토큰을 돌려준다. 실패 시 null (로그아웃 처리). */
   refresh?: () => Promise<string | null>;
   /** Web: 'include' (refresh 쿠키), Mobile: 'omit' */
@@ -75,52 +77,49 @@ async function toApiError(res: Response): Promise<ApiError> {
 
 export function createHttp(config: HttpConfig) {
   const doFetch = config.fetch ?? globalThis.fetch.bind(globalThis);
-  let refreshing: Promise<string | null> | null = null;
-  let reauthing: Promise<string | null> | null = null;
-  let reauthCache: { token: string; expiresAt: number } | null = null;
+  // 계정이 바뀌면 진행 중인 갱신·본인 확인도 이전 세션에 남겨 둔다.
+  type Session = {
+    version: number | undefined;
+    refreshing?: Promise<string | null>;
+    reauthing?: Promise<string | null>;
+    reauth?: { token: string; expiresAt: number };
+  };
+  let current: Session = { version: config.getSessionVersion?.() };
+  function session(): Session {
+    const version = config.getSessionVersion?.();
+    if (version !== current.version) current = { version };
+    return current;
+  }
 
-  /** 재인증 토큰 저장 (만료 전까지 모든 요청에 x-reauth-token 으로 붙인다). null 이면 지운다 */
   const setReauthToken = (token: string | null, expiresAt?: string) => {
     const exp = expiresAt ? Date.parse(expiresAt) : Date.now() + REAUTH_TTL_SEC * 1000;
-    reauthCache = token && Number.isFinite(exp) ? { token, expiresAt: exp } : null;
+    session().reauth = token && Number.isFinite(exp) ? { token, expiresAt: exp } : undefined;
   };
 
-  const cachedReauth = () => {
-    if (reauthCache && reauthCache.expiresAt - REAUTH_SKEW_MS > Date.now()) return reauthCache.token;
-    reauthCache = null;
+  function cachedReauth(auth: Session) {
+    if (auth.reauth && auth.reauth.expiresAt - REAUTH_SKEW_MS > Date.now()) return auth.reauth.token;
+    auth.reauth = undefined;
     return null;
-  };
+  }
 
-  const reauthOnce = () => {
-    // 동시에 막힌 요청들은 본인 확인 한 번을 함께 기다린다
-    reauthing ??= (config.reauth?.() ?? Promise.resolve(null))
+  function reauthOnce(auth: Session) {
+    auth.reauthing ??= (config.reauth?.() ?? Promise.resolve(null))
       .then((token) => {
-        if (token && reauthCache?.token !== token) setReauthToken(token);
+        if (token && auth === session() && auth.reauth?.token !== token) setReauthToken(token);
         return token;
       })
       .finally(() => {
-        reauthing = null;
+        auth.reauthing = undefined;
       });
-    return reauthing;
-  };
+    return auth.reauthing;
+  }
 
-  /** 403 이 재인증 요구인지 (본문은 복제본에서 읽어 원래 응답은 에러 변환에 그대로 쓴다) */
-  const isReauthRequired = async (res: Response) => {
-    if (res.status !== 403) return false;
-    const body = (await res
-      .clone()
-      .json()
-      .catch(() => null)) as ApiErrorBody | null;
-    return body?.error?.code === 'REAUTH_REQUIRED';
-  };
-
-  const refreshOnce = () => {
-    // 동시에 여러 요청이 401 을 받아도 refresh 는 한 번만 (rotation 재사용 탐지 오작동 방지)
-    refreshing ??= (config.refresh?.() ?? Promise.resolve(null)).finally(() => {
-      refreshing = null;
+  function refreshOnce(auth: Session) {
+    auth.refreshing ??= (config.refresh?.() ?? Promise.resolve(null)).finally(() => {
+      auth.refreshing = undefined;
     });
-    return refreshing;
-  };
+    return auth.refreshing;
+  }
 
   async function send(
     method: string,
@@ -150,28 +149,45 @@ export function createHttp(config: HttpConfig) {
   }
 
   async function request<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
-    let reauthToken = opts.reauthToken ?? cachedReauth();
-    let res = await send(method, path, opts, config.getAccessToken(), reauthToken);
-    if (res.status === 401 && opts.retryOnUnauthorized !== false && config.refresh) {
-      const token = await refreshOnce();
-      if (token) res = await send(method, path, opts, token, reauthToken);
+    const auth = session();
+    function assertActive() {
+      if (opts.signal?.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
+      if (session() !== auth) throw new ApiError(401, 'UNAUTHORIZED', ERROR_MESSAGES.UNAUTHORIZED);
     }
-    // 403 REAUTH_REQUIRED: 호출자가 토큰을 직접 주지 않았다면 본인 확인 후 한 번만 다시 보낸다.
-    // 저장된 토큰이 거부됐다면(다른 기기·만료) 지우고 새로 받는다.
-    if (!opts.reauthToken && config.reauth && (await isReauthRequired(res))) {
-      if (reauthToken && reauthCache?.token === reauthToken) reauthCache = null;
-      reauthToken = await reauthOnce();
-      if (!reauthToken) throw new ApiError(403, 'REAUTH_REQUIRED', ERROR_MESSAGES.REAUTH_REQUIRED);
-      res = await send(method, path, opts, config.getAccessToken(), reauthToken);
-      // 본인 확인을 기다리는 사이 access 토큰이 만료됐을 수 있다
-      if (res.status === 401 && opts.retryOnUnauthorized !== false && config.refresh) {
-        const token = await refreshOnce();
-        if (token) res = await send(method, path, opts, token, reauthToken);
-      }
+
+    async function sendWithRefresh(reauth: string | null) {
+      assertActive();
+      const initial = config.getAccessToken();
+      const response = await send(method, path, opts, initial, reauth);
+      assertActive();
+      if (response.status !== 401 || opts.retryOnUnauthorized === false || !config.refresh) return response;
+      // 늦게 온 401이라면 같은 세션에서 이미 회전한 토큰을 다시 쓴다.
+      const latest = config.getAccessToken();
+      const token =
+        auth.version !== undefined && latest && latest !== initial ? latest : await refreshOnce(auth);
+      assertActive();
+      return token ? send(method, path, opts, token, reauth) : response;
+    }
+
+    const reauthToken = opts.reauthToken ?? cachedReauth(auth);
+    let res = await sendWithRefresh(reauthToken);
+    assertActive();
+    if (res.status === 403 && !opts.reauthToken && config.reauth) {
+      const error = await toApiError(res);
+      assertActive();
+      if (error.code !== 'REAUTH_REQUIRED') throw error;
+      if (auth.reauth?.token === reauthToken) auth.reauth = undefined;
+      const confirmed = cachedReauth(auth) ?? (await reauthOnce(auth));
+      assertActive();
+      if (!confirmed) throw new ApiError(403, 'REAUTH_REQUIRED', ERROR_MESSAGES.REAUTH_REQUIRED);
+      res = await sendWithRefresh(confirmed);
+      assertActive();
     }
     if (!res.ok) throw await toApiError(res);
     if (res.status === 204) return undefined as T;
-    return (await res.json()) as T;
+    const body = (await res.json()) as T;
+    assertActive();
+    return body;
   }
 
   type Opts = Omit<RequestOptions, 'body'>;

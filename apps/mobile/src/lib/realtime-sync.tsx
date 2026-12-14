@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { usePathname } from 'expo-router';
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { ServerToClientEvents } from '@shop/shared';
 import { useAuthStore } from '@/stores/auth';
 import { checkIntegrity } from './integrity';
@@ -9,6 +9,7 @@ import { getRealtime } from './realtime';
 
 /** 앱 시작 직후 — 저장된 로그인 상태를 아직 복구하지 않았다 */
 const STARTUP = Symbol('startup');
+const PUBLIC_QUERIES = new Set<unknown>(['categories', 'auth-providers', 'notice', 'notices']);
 
 /**
  * 앱 전역 동기화: 로그인하면(이미 알림을 허용한 기기만) 푸시 등록, 알림을 누르면 해당 화면으로,
@@ -35,20 +36,25 @@ export function AppSync() {
   // 로그아웃이면 이전 계정의 개인 데이터(주문·채팅 등)를 캐시에서 지운다
   const ready = useAuthStore((s) => s.ready);
   const prevUser = useRef<string | undefined | typeof STARTUP>(STARTUP);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!ready) return;
     if (prevUser.current === STARTUP) {
       // 앱 시작 때 로그인 상태를 복구한 것은 계정 전환이 아니다. 홈은 복구를 기다렸다 받으므로 다시 받지 않고,
       // 복구 전에 손님으로 받아 둔 것(딥 링크로 연 작품 등)만 다시 받는다
       prevUser.current = userId;
-      if (userId) void qc.invalidateQueries({ predicate: (q) => q.state.dataUpdatedAt > 0 });
+      if (userId)
+        void qc.invalidateQueries({
+          predicate: (q) =>
+            q.state.dataUpdatedAt > 0 && q.queryKey[0] !== 'home' && !PUBLIC_QUERIES.has(q.queryKey[0]),
+        });
       return;
     }
     if (prevUser.current === userId) return;
-    const loggedOut = !!prevUser.current && !userId;
     prevUser.current = userId;
-    if (loggedOut) qc.removeQueries({ type: 'inactive' });
-    void qc.invalidateQueries();
+    // refetch 중에도 이전 계정의 값이 보이지 않게 관찰 중인 캐시까지 초기화한다.
+    qc.removeQueries({ predicate: (q) => !PUBLIC_QUERIES.has(q.queryKey[0]) && q.getObserversCount() === 0 });
+    qc.getMutationCache().clear();
+    void qc.resetQueries({ predicate: (q) => !PUBLIC_QUERIES.has(q.queryKey[0]) });
   }, [ready, userId, qc]);
 
   useEffect(() => {

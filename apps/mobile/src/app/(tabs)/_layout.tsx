@@ -59,7 +59,7 @@ export default function TabsLayout() {
     enabled: signedIn,
     refetchInterval: 5 * 60_000,
   });
-  const unread = chat.data?.unreadCount ?? 0;
+  const unread = signedIn ? (chat.data?.unreadCount ?? 0) : 0;
   return (
     <>
       {my.capture}

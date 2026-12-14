@@ -16,7 +16,8 @@ export function AppLock() {
   const t = useTheme();
   const { t: tr } = useTranslation('common');
   const enabled = usePrefs((s) => s.appLock && s.hydrated) && Platform.OS !== 'web';
-  const signedIn = !!useAuthStore((s) => s.user);
+  const signedIn = useAuthStore((s) => !!s.user);
+  const authenticating = useRef(false);
   const ready = useAuthStore((s) => s.ready);
   const [locked, setLocked] = useState(true);
   const leftAt = useRef<number | null>(null);
@@ -27,11 +28,20 @@ export function AppLock() {
   }, [ready, signedIn]);
 
   const unlock = useCallback(async () => {
-    const r = await LocalAuthentication.authenticateAsync({
-      promptMessage: tr('appLock.prompt'),
-      cancelLabel: tr('action.cancel'),
-    });
-    if (r.success) setLocked(false);
+    if (authenticating.current) return;
+    authenticating.current = true;
+    const version = useAuthStore.getState().version;
+    try {
+      const r = await LocalAuthentication.authenticateAsync({
+        promptMessage: tr('appLock.prompt'),
+        cancelLabel: tr('action.cancel'),
+      });
+      if (r.success && useAuthStore.getState().version === version) setLocked(false);
+    } catch {
+      // 시스템 인증을 시작하지 못해도 잠금 상태를 유지하고 다시 시도할 수 있게 한다.
+    } finally {
+      authenticating.current = false;
+    }
   }, [tr]);
 
   useEffect(() => {
