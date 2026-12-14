@@ -121,7 +121,7 @@ const config: ExpoConfig = {
   ios: {
     bundleIdentifier: 'dev.efface.hwaso',
     appleTeamId: '3NVCLTSP9V',
-    buildNumber: '4',
+    buildNumber: '5',
     // iPhone 전용 — iPad 에서는 iPhone 호환 모드로 열린다(iPad 스크린숏·iPad 심사 없음).
     // 다시 iPad 를 지원하려면 supportsTablet: true + requireFullScreen: true(세로 전용이라 멀티태스킹 불가, ITMS-90474)
     // + infoPlist 'UISupportedInterfaceOrientations~ipad' 를 되돌린다. 화면 폭 배치(src/hooks/use-layout.ts)는 그대로 남아 있다
