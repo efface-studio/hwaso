@@ -75,8 +75,7 @@ export function Footer() {
               className="underline hover:text-foreground"
             >
               사업자정보 확인
-            </a>{' '}
-            · 통신판매업 신고번호 {COMPANY.mailOrderNumber}
+            </a>
           </p>
           <p>
             개인정보 보호책임자 {COMPANY.privacyOfficer.name} (
@@ -103,7 +102,7 @@ export function Footer() {
             있습니다.
           </p>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="tabular">© {year} Hwaso Inc. All rights reserved.</p>
+            <p className="tabular">© {year} Hwaso. All rights reserved.</p>
             <p>
               Created by{' '}
               <a

@@ -295,7 +295,6 @@ const en: Translation<typeof ko> = {
       ceo: 'CEO',
       address: 'Address',
       bizNo: 'Business registration no.',
-      mailOrderNo: 'Mail-order business no.',
       privacyOfficer: 'Privacy officer',
       hosting: 'Hosting',
     },

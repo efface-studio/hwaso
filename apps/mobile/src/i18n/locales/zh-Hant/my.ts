@@ -283,7 +283,6 @@ const zhHant: Translation<typeof ko> = {
       ceo: '代表人',
       address: '地址',
       bizNo: '統一編號',
-      mailOrderNo: '通訊販賣業申報編號',
       privacyOfficer: '個資保護負責人',
       hosting: '主機代管',
     },

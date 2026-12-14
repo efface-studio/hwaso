@@ -283,7 +283,6 @@ const zhHans: Translation<typeof ko> = {
       ceo: '法定代表人',
       address: '地址',
       bizNo: '营业执照号',
-      mailOrderNo: '通信销售业备案号',
       privacyOfficer: '个人信息保护负责人',
       hosting: '托管服务',
     },

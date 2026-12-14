@@ -288,7 +288,6 @@ const ja: Translation<typeof ko> = {
       ceo: '代表者',
       address: '所在地',
       bizNo: '事業者登録番号',
-      mailOrderNo: '通信販売業届出番号',
       privacyOfficer: '個人情報保護責任者',
       hosting: 'ホスティング',
     },
