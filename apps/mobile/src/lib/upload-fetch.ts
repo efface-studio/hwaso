@@ -13,25 +13,43 @@ function parseHeaders(raw: string): Headers {
 /** XMLHttpRequest 로 보내고 fetch 와 같은 Response 를 돌려준다 */
 function xhrFetch(url: string, init: RequestInit): Promise<Response> {
   return new Promise((resolve, reject) => {
+    const { signal } = init;
+    const aborted = () => Object.assign(new Error('Aborted'), { name: 'AbortError' });
+    if (signal?.aborted) return reject(aborted());
+
     const xhr = new XMLHttpRequest();
     xhr.open(init.method ?? 'GET', url);
+    xhr.withCredentials = init.credentials === 'include';
+    xhr.timeout = 120_000;
     new Headers(init.headers).forEach((value, key) => xhr.setRequestHeader(key, value));
+
+    const abort = () => {
+      xhr.abort();
+      reject(aborted());
+    };
+    const cleanup = () => signal?.removeEventListener('abort', abort);
+    xhr.onloadend = cleanup;
+    xhr.onabort = () => reject(aborted());
     xhr.onload = () => {
-      // 204 등 본문이 없어야 하는 응답에 빈 문자열을 넣으면 Response 생성자가 예외를 던진다
-      const body = [204, 205, 304].includes(xhr.status) ? null : xhr.responseText;
-      resolve(new Response(body, { status: xhr.status, headers: parseHeaders(xhr.getAllResponseHeaders()) }));
+      try {
+        // 204 등의 응답에 빈 문자열을 주거나 status가 0이면 Response 생성자가 예외를 던진다.
+        const body = [204, 205, 304].includes(xhr.status) ? null : xhr.responseText;
+        resolve(
+          new Response(body, { status: xhr.status, headers: parseHeaders(xhr.getAllResponseHeaders()) }),
+        );
+      } catch (error) {
+        reject(error);
+      }
     };
     xhr.onerror = () => reject(new TypeError('Network request failed'));
     xhr.ontimeout = () => reject(new TypeError('Network request timed out'));
-    const signal = init.signal;
-    if (signal) {
-      if (signal.aborted) return reject(new DOMException('Aborted', 'AbortError'));
-      signal.addEventListener('abort', () => {
-        xhr.abort();
-        reject(new DOMException('Aborted', 'AbortError'));
-      });
+    signal?.addEventListener('abort', abort, { once: true });
+    try {
+      xhr.send(init.body as XMLHttpRequestBodyInit);
+    } catch (error) {
+      cleanup();
+      reject(error);
     }
-    xhr.send(init.body as XMLHttpRequestBodyInit);
   });
 }
 
