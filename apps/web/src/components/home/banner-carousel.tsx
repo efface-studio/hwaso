@@ -72,11 +72,7 @@ export function BannerCarousel({ banners }: { banners: BannerDto[] }) {
             </div>
             <div className="order-1 aspect-[4/3] md:order-2 md:aspect-auto md:h-[360px]">
               <picture>
-                <source
-                  type="image/avif"
-                  srcSet={mediaSrcSet(b.imageKey, 'avif')}
-                  sizes={SIZES}
-                />
+                <source type="image/avif" srcSet={mediaSrcSet(b.imageKey, 'avif')} sizes={SIZES} />
                 <img
                   src={mediaUrl(b.imageKey, 1600)}
                   srcSet={mediaSrcSet(b.imageKey)}

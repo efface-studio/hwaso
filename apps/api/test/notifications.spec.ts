@@ -123,13 +123,11 @@ describe('notify', () => {
         sent.push({ userId, unreadCount: (payload as { unreadCount: number }).unreadCount });
       });
     try {
-      await t.app
-        .get(NotificationsService)
-        .notify([a.id, b.id, a.id, gone.id, muted.id, null], {
-          type: 'FOLLOWED',
-          title: '새 팔로워',
-          body: '',
-        });
+      await t.app.get(NotificationsService).notify([a.id, b.id, a.id, gone.id, muted.id, null], {
+        type: 'FOLLOWED',
+        title: '새 팔로워',
+        body: '',
+      });
     } finally {
       spy.mockRestore();
     }
