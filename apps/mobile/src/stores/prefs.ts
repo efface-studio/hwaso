@@ -22,7 +22,7 @@ interface PrefsState {
   setTheme: (t: ThemePreference) => void;
   setLanguage: (l: LanguagePreference) => void;
   setSenior: (v: boolean) => void;
-  setAppLock: (v: boolean) => void;
+  setAppLock: (v: boolean) => Promise<void>;
 }
 
 export const usePrefs = create<PrefsState>((set) => ({
@@ -33,10 +33,11 @@ export const usePrefs = create<PrefsState>((set) => ({
   hydrated: false,
   hydrate: async () => {
     const [theme, language, senior, appLock] = await Promise.all([
-      secure.get(THEME_KEY),
-      secure.get(LANGUAGE_KEY),
-      secure.get(SENIOR_KEY),
-      secure.get(APP_LOCK_KEY),
+      secure.get(THEME_KEY).catch(() => null),
+      secure.get(LANGUAGE_KEY).catch(() => null),
+      secure.get(SENIOR_KEY).catch(() => null),
+      // 잠금 설정을 읽지 못한 실행에서는 본인 확인 전까지 계정 화면을 가린다.
+      secure.get(APP_LOCK_KEY).catch(() => '1'),
     ]);
     set({
       theme: theme === 'light' || theme === 'dark' ? theme : 'system',
@@ -58,8 +59,8 @@ export const usePrefs = create<PrefsState>((set) => ({
     set({ senior });
     void (senior ? secure.set(SENIOR_KEY, '1') : secure.remove(SENIOR_KEY));
   },
-  setAppLock: (appLock) => {
+  setAppLock: async (appLock) => {
+    await (appLock ? secure.set(APP_LOCK_KEY, '1') : secure.remove(APP_LOCK_KEY));
     set({ appLock });
-    void (appLock ? secure.set(APP_LOCK_KEY, '1') : secure.remove(APP_LOCK_KEY));
   },
 }));

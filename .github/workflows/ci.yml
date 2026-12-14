@@ -57,6 +57,10 @@ jobs:
       - name: Test
         run: pnpm test
 
+      - name: Mobile session and storage tests
+        working-directory: apps/mobile
+        run: pnpm exec tsx --test tests/*.test.ts
+
       - name: Build
         run: pnpm build
 

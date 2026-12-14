@@ -8,6 +8,7 @@ import { AppState, Platform } from 'react-native';
 export function connectQueryFocus() {
   if (Platform.OS === 'web') return;
   focusManager.setEventListener((setFocused) => {
+    if (AppState.currentState) setFocused(AppState.currentState === 'active');
     const sub = AppState.addEventListener('change', (s) => setFocused(s === 'active'));
     return () => sub.remove();
   });

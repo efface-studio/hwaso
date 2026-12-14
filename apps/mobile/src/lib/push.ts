@@ -2,6 +2,7 @@ import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import i18n from '@/i18n';
+import { useAuthStore } from '@/stores/auth';
 import { api } from './api';
 import { openAppPath } from './nav';
 import { secure } from './secure';
@@ -46,11 +47,12 @@ export async function pushPermission(): Promise<'granted' | 'undetermined' | 'de
  * 에뮬레이터·웹·권한 없음이면 조용히 넘어간다 (앱 사용에는 지장 없음).
  */
 export async function registerPush(): Promise<boolean> {
-  if ((await pushPermission()) !== 'granted') return false;
+  const { user, version } = useAuthStore.getState();
+  if (!user || user.consentRequired || (await pushPermission()) !== 'granted') return false;
   await ensureChannel();
   const { data } = await Notifications.getDevicePushTokenAsync();
-  await saveToken(String(data));
-  listenTokenChanges();
+  if (!(await saveToken(String(data), version))) return false;
+  listenTokenChanges(version);
   return true;
 }
 
@@ -69,17 +71,20 @@ export async function requestPushPermission(): Promise<boolean> {
   return registerPush();
 }
 
-async function saveToken(token: string) {
+async function saveToken(token: string, version: number) {
+  if (useAuthStore.getState().version !== version) return false;
   await api.notifications.registerPush({ token, platform: Platform.OS === 'ios' ? 'apns' : 'fcm' });
+  if (useAuthStore.getState().version !== version) return false;
   await secure.set(TOKEN_KEY, token);
+  return useAuthStore.getState().version === version;
 }
 
 let tokenSub: { remove: () => void } | null = null;
 /** OS 가 토큰을 바꾸면(앱 재설치·복원 등) 새 토큰으로 다시 등록한다 */
-function listenTokenChanges() {
-  if (tokenSub) return;
+function listenTokenChanges(version: number) {
+  tokenSub?.remove();
   tokenSub = Notifications.addPushTokenListener(({ data }) => {
-    void saveToken(String(data)).catch(() => undefined);
+    void saveToken(String(data), version).catch(() => undefined);
   });
 }
 
@@ -88,21 +93,11 @@ function listenTokenChanges() {
  * 로그아웃 요청에 함께 보낸다 (access 토큰이 없어 DELETE /me/push-tokens 를 부를 수 없다)
  */
 export async function takeSavedPushToken(): Promise<string | null> {
-  const token = await secure.get(TOKEN_KEY);
   tokenSub?.remove();
   tokenSub = null;
+  const token = await secure.get(TOKEN_KEY);
   if (token) await secure.remove(TOKEN_KEY);
   return token;
-}
-
-/** 로그아웃 시 이 기기로 더 보내지 않게 해제 */
-export async function unregisterPush() {
-  const token = await secure.get(TOKEN_KEY);
-  if (!token) return;
-  tokenSub?.remove();
-  tokenSub = null;
-  await api.notifications.unregisterPush(token).catch(() => undefined);
-  await secure.remove(TOKEN_KEY);
 }
 
 /** 알림을 눌러 앱이 열리면 알림의 link 로 이동 */

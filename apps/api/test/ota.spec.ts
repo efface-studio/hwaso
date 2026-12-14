@@ -1,18 +1,28 @@
 import { createHash, createVerify } from 'node:crypto';
 import type { OtaAsset, OtaPublishInput } from '@shop/shared';
 import type { Response } from 'supertest';
+import type { MockInstance } from 'vitest';
 import { env } from '../src/config/env';
+import { AdminNotifier } from '../src/notifications/admin-notifier';
 import { inRollout } from '../src/ota/ota.protocol';
 import { createTestApp, type TestContext } from './app';
 import { createUser } from './fixtures';
 
 let t: TestContext;
+let updates: MockInstance<AdminNotifier['appUpdate']>;
 let seq = 0;
 
 beforeAll(async () => {
   t = await createTestApp();
+  updates = vi.spyOn(t.app.get(AdminNotifier), 'appUpdate');
+});
+afterEach(async () => {
+  // 배포·롤백 응답 뒤에 이어지는 알림까지 마친 후 다음 테스트로 넘어가거나 Redis를 닫는다.
+  await Promise.all(updates.mock.results.map((result) => result.value));
+  updates.mockClear();
 });
 afterAll(async () => {
+  updates.mockRestore();
   await t.app.close();
 });
 

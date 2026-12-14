@@ -38,6 +38,7 @@ function ReauthSheet({ resolve }: { resolve: (token: string | null) => void }) {
   const tried = useRef(false);
 
   const done = (r: ReauthResult) => {
+    if (useReauth.getState().pending !== resolve) return;
     api.setReauthToken(r.reauthToken, r.expiresAt);
     resolve(r.reauthToken);
   };
@@ -47,12 +48,13 @@ function ReauthSheet({ resolve }: { resolve: (token: string | null) => void }) {
     setError(null);
     const key = await biometricKey.unlock(tr('security.biometricPrompt'));
     // 취소했거나 얼굴·지문을 다시 등록해 키가 무효가 됐다 — 아래 다른 방법으로 확인한다
-    if (!key) return;
+    if (!key || useReauth.getState().pending !== resolve) return;
     setBusy(true);
     try {
       done(await api.auth.reauth({ method: 'biometric', keyId: key.keyId, secret: key.secret }));
     } catch (e) {
       // 서버에서 키가 사라졌다 (기기 로그아웃 등) — 이 기기 키도 지운다
+      if (useReauth.getState().pending !== resolve) return;
       if (e instanceof ApiError && e.status === 401) {
         await biometricKey.clear();
         setHasBiometric(false);
@@ -68,6 +70,7 @@ function ReauthSheet({ resolve }: { resolve: (token: string | null) => void }) {
     if (tried.current) return;
     tried.current = true;
     void biometricKey.id().then((id) => {
+      if (useReauth.getState().pending !== resolve) return;
       setHasBiometric(!!id);
       if (id) void biometric();
     });

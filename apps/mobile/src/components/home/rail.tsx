@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { ProductCardDto } from '@shop/shared';
 import { FlatList, StyleSheet, View } from 'react-native';
 import { useCardRenderer } from '@/components/product/product-card';
@@ -11,7 +12,7 @@ const GAP = 12;
  * 홈 가로 목록 한 줄. 홈은 이런 줄이 여러 개라, 처음에는 화면에 보이는 몇 장만 그리고
  * 카드 폭이 고정이라 위치를 계산해(getItemLayout) 재지 않고 넘긴다.
  */
-export function Rail({ title, items }: { title: string; items: ProductCardDto[] }) {
+export const Rail = memo(function Rail({ title, items }: { title: string; items: ProductCardDto[] }) {
   const t = useTheme();
   const width = Math.round((t.senior ? 168 : 140) * t.scale);
   const renderCard = useCardRenderer(width);
@@ -35,7 +36,7 @@ export function Rail({ title, items }: { title: string; items: ProductCardDto[] 
       />
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   section: { paddingTop: 24 },

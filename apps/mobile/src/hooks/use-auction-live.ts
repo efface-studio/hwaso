@@ -2,10 +2,11 @@ import type { AuctionSnapshot, BidDto, ServerToClientEvents } from '@shop/shared
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import { useEffect, useRef, useState } from 'react';
-import { AppState, Platform } from 'react-native';
+import { Platform } from 'react-native';
 import i18n from '@/i18n';
 import { api } from '@/lib/api';
-import { syncServerTime } from '@/lib/clock';
+import { recordServerTime } from '@/lib/clock';
+import { useScreenActive } from './use-screen-active';
 import { getRealtime } from '@/lib/realtime';
 import { useAuthStore } from '@/stores/auth';
 
@@ -17,6 +18,7 @@ export type LiveNotice = { text: string; at: number } | null;
  */
 export function useAuctionLive(auctionId: string) {
   const qc = useQueryClient();
+  const active = useScreenActive();
   const userId = useAuthStore((s) => s.user?.id);
   const snapKey = ['auction', auctionId, userId ?? 'anon'];
   const bidsKey = ['auction-bids', auctionId, userId ?? 'anon'];
@@ -24,15 +26,40 @@ export function useAuctionLive(auctionId: string) {
   const [notice, setNotice] = useState<LiveNotice>(null);
   const seqRef = useRef(0);
 
-  const snapshot = useQuery({ queryKey: snapKey, queryFn: () => api.auctions.snapshot(auctionId) });
-  const bids = useQuery({ queryKey: bidsKey, queryFn: () => api.auctions.bids(auctionId) });
+  // 화면에 돌아오면 즉시 새 상태를 조회한다. 별도 AppState 핸들러로 중복 조회하지 않는다.
+  const options = { enabled: active, subscribed: active, staleTime: 0, refetchOnWindowFocus: false };
+  const snapshot = useQuery({
+    ...options,
+    queryKey: snapKey,
+    queryFn: async ({ signal }) => {
+      const start = Date.now();
+      const data = await api.auctions.snapshot(auctionId, signal);
+      recordServerTime(data.serverTime, start);
+      return data;
+    },
+  });
+  const bids = useQuery({
+    ...options,
+    queryKey: bidsKey,
+    queryFn: ({ signal }) => api.auctions.bids(auctionId, signal),
+  });
+
+  useEffect(() => {
+    seqRef.current = 0;
+    setNotice(null);
+  }, [auctionId, userId]);
 
   useEffect(() => {
     if (snapshot.data) seqRef.current = Math.max(seqRef.current, snapshot.data.auction.seq);
   }, [snapshot.data]);
 
   useEffect(() => {
+    if (!active) {
+      setConnected(false);
+      return;
+    }
     const socket = getRealtime();
+    let disposed = false;
     const resync = () => {
       void qc.invalidateQueries({ queryKey: ['auction', auctionId] });
       void qc.invalidateQueries({ queryKey: ['auction-bids', auctionId] });
@@ -47,11 +74,19 @@ export function useAuctionLive(auctionId: string) {
       return !gap;
     };
 
+    const join = () => {
+      const start = Date.now();
+      socket.emit('auction:join', { auctionId }, (result) => {
+        if (disposed || !socket.connected) return;
+        setConnected(result.ok);
+        if (result.ok) recordServerTime(result.data.serverTime, start);
+      });
+    };
     const onConnect = () => {
-      setConnected(true);
-      socket.emit('auction:join', { auctionId }, () => undefined);
-      void syncServerTime();
-      resync();
+      join();
+      // 연결이 끊긴 사이 놓친 이벤트를 보충한다. 첫 조회와 겹치면 그 요청을 기다린다.
+      void qc.invalidateQueries({ queryKey: snapKey }, { cancelRefetch: false });
+      void qc.invalidateQueries({ queryKey: bidsKey }, { cancelRefetch: false });
     };
     const onDisconnect = () => setConnected(false);
     const onBid: ServerToClientEvents['AUCTION_BID'] = (p) => {
@@ -115,16 +150,11 @@ export function useAuctionLive(auctionId: string) {
     socket.on('AUCTION_STARTED', onStarted);
     socket.on('AUCTION_ENDED', onEnded);
     socket.on('AUCTION_WATCHERS', onWatchers);
-    if (socket.connected) onConnect();
-    const app = AppState.addEventListener('change', (s) => {
-      if (s === 'active') {
-        void syncServerTime();
-        resync();
-      }
-    });
+    if (socket.connected) join();
 
     return () => {
-      socket.emit('auction:leave', { auctionId });
+      disposed = true;
+      if (socket.connected) socket.emit('auction:leave', { auctionId });
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
       socket.off('AUCTION_BID', onBid);
@@ -134,9 +164,15 @@ export function useAuctionLive(auctionId: string) {
       socket.off('AUCTION_STARTED', onStarted);
       socket.off('AUCTION_ENDED', onEnded);
       socket.off('AUCTION_WATCHERS', onWatchers);
-      app.remove();
     };
-  }, [auctionId, userId, qc]);
+  }, [active, auctionId, userId, qc]);
 
-  return { snapshot: snapshot.data, loading: snapshot.isPending, bids: bids.data ?? [], connected, notice };
+  return {
+    active,
+    snapshot: snapshot.data,
+    loading: snapshot.isPending,
+    bids: bids.data ?? [],
+    connected,
+    notice,
+  };
 }

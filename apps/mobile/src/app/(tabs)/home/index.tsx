@@ -27,7 +27,7 @@ import { useTheme } from '@/theme';
 export default function HomeScreen() {
   const t = useTheme();
   const { t: tr } = useTranslation(['home', 'common']);
-  const signedIn = !!useAuthStore((s) => s.user);
+  const signedIn = useAuthStore((s) => !!s.user);
   const focused = useIsFocused();
   // 홈은 로그인 계정별로 다르다(관심 표시·차단한 판매자 제외) — 시작할 때 손님으로 한 번, 로그인 복구 뒤 또 한 번
   // 받지 않게 복구(스플래시가 가리는 동안 끝난다)를 기다린다. 서버가 공통 부분을 60초 캐시하므로 그동안은 다시 받지 않는다
@@ -42,9 +42,9 @@ export default function HomeScreen() {
     // 다른 탭·화면을 보는 동안에는 주기 갱신을 멈춘다 (새 알림은 실시간 이벤트로도 온다)
     subscribed: focused,
   });
-  const unread = unreadQ.data?.unreadCount ?? 0;
-  const search = useSearch();
+  const unread = signedIn ? (unreadQ.data?.unreadCount ?? 0) : 0;
   const [searching, setSearching] = useState(false);
+  const search = useSearch('', searching && focused);
   const searchBar = useRef<SearchBarCommands>(null);
   const scroll = useRef<ScrollView>(null);
   // 로고를 눌러 새로고침할 때 (당겨서 새로고침과 같은 표시를 띄운다)

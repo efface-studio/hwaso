@@ -160,15 +160,22 @@ describe('admin fan-out', () => {
   });
 
   it('coalesces a burst of reports: one now, then a single "N more" summary', async () => {
-    notifier.coalesceMs = 400;
     const admin = await createUser(t, 'ADMIN');
-    for (let i = 0; i < 4; i++) await reportProduct(await createUser(t));
-    await waitFor(admin.id, 'ADMIN_REPORT', 1);
-    await settle();
-    expect(await countOf(admin.id, 'ADMIN_REPORT')).toBe(1);
+    // DB·Redis의 실제 응답 속도와 무관하게 네 건을 모두 처리한 뒤 요약 시점으로 이동한다.
+    const reports = vi.spyOn(notifier, 'reportFiled');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      for (let i = 0; i < 4; i++) await reportProduct(await createUser(t));
+      expect(reports).toHaveBeenCalledTimes(4);
+      await Promise.all(reports.mock.results.map((result) => result.value));
+      expect(await countOf(admin.id, 'ADMIN_REPORT')).toBe(1);
+      vi.advanceTimersByTime(notifier.coalesceMs);
+    } finally {
+      vi.useRealTimers();
+      reports.mockRestore();
+    }
 
     await waitFor(admin.id, 'ADMIN_REPORT', 2);
-    await settle();
     const rows = await t.prisma.notification.findMany({
       where: { userId: admin.id, type: 'ADMIN_REPORT' },
       orderBy: { createdAt: 'asc' },

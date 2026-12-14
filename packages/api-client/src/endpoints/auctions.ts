@@ -32,8 +32,10 @@ export const newIdempotencyKey = () =>
 export const auctionsApi = (http: Http) => ({
   list: (q: Partial<AuctionListQuery>, signal?: AbortSignal) =>
     http.get<ProductListResponse>('/auctions', q as Query, signal),
-  snapshot: (auctionId: string) => http.get<AuctionSnapshot>(`/auctions/${id(auctionId)}`),
-  bids: (auctionId: string) => http.get<BidDto[]>(`/auctions/${id(auctionId)}/bids`),
+  snapshot: (auctionId: string, signal?: AbortSignal) =>
+    http.get<AuctionSnapshot>(`/auctions/${id(auctionId)}`, undefined, signal),
+  bids: (auctionId: string, signal?: AbortSignal) =>
+    http.get<BidDto[]>(`/auctions/${id(auctionId)}/bids`, undefined, signal),
   bid: (auctionId: string, amount: number, idempotencyKey: string) =>
     http.post<BidResult>(`/auctions/${id(auctionId)}/bids`, { amount, idempotencyKey }),
   buyNow: (auctionId: string, idempotencyKey: string) =>

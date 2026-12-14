@@ -161,3 +161,116 @@ describe('재인증 (403 REAUTH_REQUIRED)', () => {
     expect(reauth).not.toHaveBeenCalled();
   });
 });
+
+describe('세션 경계와 요청 취소', () => {
+  it('뒤늦은 401은 같은 세션에서 이미 갱신한 access 토큰을 사용한다', async () => {
+    let token = 'first';
+    const refresh = vi.fn(async () => 'unnecessary');
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockImplementationOnce(async () => {
+        token = 'rotated';
+        return json(401, {});
+      })
+      .mockResolvedValueOnce(json(200, { ok: true }));
+    const http = createHttp({
+      baseUrl: 'http://x',
+      getSessionVersion: () => 1,
+      getAccessToken: () => token,
+      refresh,
+      fetch,
+    });
+    await expect(http.get('/orders')).resolves.toEqual({ ok: true });
+    expect(refresh).not.toHaveBeenCalled();
+    expect(fetch.mock.calls[1]?.[1]?.headers).toMatchObject({ Authorization: 'Bearer rotated' });
+  });
+
+  it.each([200, 401, 403])('계정 전환 뒤 도착한 %i 응답을 버리고 재시도하지 않는다', async (status) => {
+    let version = 1;
+    const refresh = vi.fn();
+    const reauth = vi.fn();
+    const fetch = vi.fn(async () => json(status, { error: { code: 'REAUTH_REQUIRED', message: '확인' } }));
+    const http = createHttp({
+      baseUrl: 'http://x',
+      getSessionVersion: () => version,
+      getAccessToken: () => String(version),
+      refresh,
+      reauth,
+      fetch,
+    });
+    const old = http.post('/orders', {});
+    version++;
+    await expect(old).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(reauth).not.toHaveBeenCalled();
+  });
+
+  it('계정이 바뀌면 본인 확인 중이던 요청과 토큰을 새 계정에서 쓰지 않는다', async () => {
+    let version = 1;
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(json(403, { error: { code: 'REAUTH_REQUIRED', message: '확인' } }))
+      .mockResolvedValueOnce(json(200, { ok: true }));
+    const http = createHttp({
+      baseUrl: 'http://x',
+      getSessionVersion: () => version,
+      getAccessToken: () => String(version),
+      fetch,
+      reauth: async () => {
+        version++;
+        return 'old-reauth';
+      },
+    });
+    http.setReauthToken('expired');
+    await expect(http.post('/secret')).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    await expect(http.get('/me')).resolves.toEqual({ ok: true });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls[1]?.[1]?.headers).not.toHaveProperty('x-reauth-token');
+  });
+
+  it('갱신 중 계정이 바뀌어도 새 계정의 갱신 요청을 따로 보낸다', async () => {
+    let version = 1;
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(json(401, {}))
+      .mockResolvedValueOnce(json(401, {}))
+      .mockResolvedValueOnce(json(200, { ok: true }));
+    let complete!: (token: string) => void;
+    const pending = new Promise<string>((resolve) => {
+      complete = resolve;
+    });
+    const refresh = vi.fn().mockReturnValueOnce(pending).mockResolvedValueOnce('second');
+    const http = createHttp({
+      baseUrl: 'http://x',
+      getSessionVersion: () => version,
+      getAccessToken: () => String(version),
+      refresh,
+      fetch,
+    });
+    const old = http.post('/first');
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    version++;
+    await expect(http.get('/second')).resolves.toEqual({ ok: true });
+    complete('first');
+    await expect(old).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('취소한 요청은 토큰이 갱신되어도 다시 전송하지 않는다', async () => {
+    const ctrl = new AbortController();
+    const fetch = vi.fn(async () => json(401, {}));
+    const http = createHttp({
+      baseUrl: 'http://x',
+      getAccessToken: () => 'first',
+      fetch,
+      refresh: async () => {
+        ctrl.abort();
+        return 'second';
+      },
+    });
+    await expect(http.get('/orders', undefined, ctrl.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+});

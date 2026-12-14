@@ -48,11 +48,11 @@ export const authApi = (http: Http) => ({
       signal,
     }),
   /** 앱은 이 기기 푸시 토큰을 함께 보내면 access 토큰 없이도 푸시가 끊긴다 */
-  logout: (refreshToken?: string, pushToken?: string) =>
+  logout: (refreshToken?: string, pushToken?: string, signal?: AbortSignal) =>
     http.post<void>(
       '/auth/logout',
       { ...(refreshToken ? { refreshToken } : {}), ...(pushToken ? { pushToken } : {}) },
-      { retryOnUnauthorized: false },
+      { retryOnUnauthorized: false, signal },
     ),
   /** 웹 "로그인 상태 유지" — false 면 refresh 쿠키를 브라우저를 닫으면 사라지는 세션 쿠키로 바꾼다 */
   setSessionPersistence: (persistent: boolean) =>

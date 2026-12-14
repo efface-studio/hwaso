@@ -58,11 +58,17 @@ test.describe('터치 폰', () => {
   test('입력창 글자가 16px 이상이라 iOS 가 포커스 때 확대하지 않는다', async ({ page }) => {
     for (const path of ['/login', '/search']) {
       await page.goto(path);
-      const sizes = await page
-        .locator('input:visible, textarea:visible, select:visible')
-        .evaluateAll((els) => els.map((e) => parseFloat(getComputedStyle(e).fontSize)));
-      expect(sizes.length, path).toBeGreaterThan(0);
-      for (const s of sizes) expect(s, path).toBeGreaterThanOrEqual(16);
+      // 검색 화면이 초기 렌더 뒤 입력창을 교체하는 동안에는 계산된 글자 크기가 비어 있을 수 있다.
+      const fields = page.locator('input:visible, textarea:visible, select:visible');
+      await expect
+        .poll(
+          async () =>
+            fields.evaluateAll((els) =>
+              els.length ? Math.min(...els.map((e) => parseFloat(getComputedStyle(e).fontSize))) : 0,
+            ),
+          { message: path },
+        )
+        .toBeGreaterThanOrEqual(16);
     }
   });
 });

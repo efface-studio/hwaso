@@ -1,4 +1,11 @@
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import type {
+  AuctionSnapshot,
+  MeDto,
+  Page as ResultPage,
+  ProductCardDto,
+  ProductDetailDto,
+} from '@shop/shared';
 
 /** 시드 테스트 계정 (apps/api/prisma/seed.ts — 로컬·CI 전용) */
 export const PASSWORD = process.env.SEED_PASSWORD ?? 'shop1234!';
@@ -42,18 +49,10 @@ export async function ensureAddress(request: APIRequestContext, token: string) {
   expect(res.ok()).toBeTruthy();
 }
 
-type Card = {
-  id: string;
-  title: string;
-  saleType: string;
-  price: number | null;
-  auction: { id: string } | null;
-};
-
 export async function firstProduct(request: APIRequestContext, query: string) {
   const res = await request.get(`${API}/${query}`);
   expect(res.ok()).toBeTruthy();
-  const { items } = (await res.json()) as { items: Card[] };
+  const { items } = (await res.json()) as ResultPage<ProductCardDto>;
   expect(items.length, `조건에 맞는 작품이 없어요: ${query}`).toBeGreaterThan(0);
   return items[0]!;
 }
@@ -61,15 +60,22 @@ export async function firstProduct(request: APIRequestContext, query: string) {
 /** 진행 중인 경매 중 이 사용자가 최고 입찰자가 아닌 것 (입찰 버튼이 켜져 있는 경매) */
 export async function biddableAuction(request: APIRequestContext, token: string) {
   const headers = { authorization: `Bearer ${token}` };
-  const me = (await (await request.get(`${API}/auth/me`, { headers })).json()) as { id: string };
-  const { items } = (await (await request.get(`${API}/auctions?status=live&limit=50`)).json()) as {
-    items: Card[];
-  };
-  for (const c of items) {
-    const snap = (await (await request.get(`${API}/auctions/${c.auction!.id}`, { headers })).json()) as {
-      auction: { id: string; highestBidderId: string | null };
-    };
-    if (snap.auction.highestBidderId !== me.id) return snap.auction.id;
+  const profile = await request.get(`${API}/auth/me`, { headers });
+  await expect(profile).toBeOK();
+  const me = (await profile.json()) as MeDto;
+  const list = await request.get(`${API}/auctions?status=live&limit=50`, { headers });
+  await expect(list).toBeOK();
+  const { items } = (await list.json()) as ResultPage<ProductCardDto>;
+  for (const card of items) {
+    // 목록 응답은 경매 ID를 생략한다. 실제 화면처럼 작품 상세에서 가져온다.
+    const detail = await request.get(`${API}/products/${card.id}`, { headers });
+    await expect(detail).toBeOK();
+    const { auction } = (await detail.json()) as ProductDetailDto;
+    if (!auction || auction.status !== 'LIVE') continue;
+    const response = await request.get(`${API}/auctions/${auction.id}`, { headers });
+    await expect(response).toBeOK();
+    const snap = (await response.json()) as AuctionSnapshot;
+    if (snap.auction.status === 'LIVE' && snap.auction.highestBidderId !== me.id) return snap.auction.id;
   }
   throw new Error('입찰할 수 있는 진행 중 경매가 없어요');
 }

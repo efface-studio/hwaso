@@ -1,12 +1,19 @@
-import { useEffect, useState } from 'react';
-import { AppState, type AppStateStatus, Platform, StyleSheet, View } from 'react-native';
+import { useSyncExternalStore } from 'react';
+import { AppState, Platform, StyleSheet, View } from 'react-native';
 import { HwasoMark } from '@/components/brand/hwaso-mark';
 import { useTheme } from '@/theme';
 
 /** 네이티브 스플래시(app.config.ts expo-splash-screen imageWidth)와 같은 크기 */
 const MARK_SIZE = 160;
 
-const isAway = (state: AppStateStatus) => state === 'inactive' || state === 'background';
+function subscribe(notify: () => void) {
+  if (Platform.OS === 'web') return () => {};
+  const sub = AppState.addEventListener('change', notify);
+  return () => sub.remove();
+}
+
+const isAway = () => AppState.currentState === 'inactive' || AppState.currentState === 'background';
+const onServer = () => false;
 
 /**
  * 앱 전환 화면(iOS 앱 스위처 스냅숏)에 주문·계좌·채팅 내용이 보이지 않게 앱을 떠나는 순간 화면 전체를 덮는다.
@@ -16,13 +23,8 @@ const isAway = (state: AppStateStatus) => state === 'inactive' || state === 'bac
  */
 export function PrivacyShield() {
   const t = useTheme();
-  const [away, setAway] = useState(() => isAway(AppState.currentState));
-
-  useEffect(() => {
-    if (Platform.OS === 'web') return;
-    const sub = AppState.addEventListener('change', (state) => setAway(isAway(state)));
-    return () => sub.remove();
-  }, []);
+  // 첫 렌더와 구독 사이에 active로 바뀌어도 가림 화면이 남지 않게 현재 상태를 다시 읽는다.
+  const away = useSyncExternalStore(subscribe, isAway, onServer);
 
   if (!away || Platform.OS === 'web') return null;
   return (

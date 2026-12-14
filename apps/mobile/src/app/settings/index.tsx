@@ -2,7 +2,7 @@ import * as LocalAuthentication from 'expo-local-authentication';
 import { router, Stack, type Href } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import type { AuthProvider } from '@shop/shared';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Alert, Image, Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import passLogo from '../../../assets/brand/pass.png';
 import { ProviderBadge } from '@/components/auth/provider-logo';
@@ -53,20 +53,37 @@ export default function SettingsScreen() {
   const t = useTheme();
   const { t: tr } = useTranslation(['my', 'common']);
   const user = useAuthStore((s) => s.user);
-  const { appLock, setAppLock } = usePrefs();
+  const appLock = usePrefs((s) => s.appLock);
+  const [changingLock, setChangingLock] = useState(false);
   const language = usePrefs((st) => st.language);
   if (!user) return null;
 
   const toggleLock = async (on: boolean) => {
-    if (!on) return setAppLock(false);
-    const [hardware, enrolled] = await Promise.all([
-      LocalAuthentication.hasHardwareAsync(),
-      LocalAuthentication.isEnrolledAsync(),
-    ]);
-    if (!hardware || !enrolled)
-      return Alert.alert(tr('settings.appLock.unavailableTitle'), tr('settings.appLock.unavailableMessage'));
-    const r = await LocalAuthentication.authenticateAsync({ promptMessage: tr('settings.appLock.prompt') });
-    if (r.success) setAppLock(true);
+    if (changingLock) return;
+    setChangingLock(true);
+    try {
+      if (on) {
+        const [hardware, enrolled] = await Promise.all([
+          LocalAuthentication.hasHardwareAsync(),
+          LocalAuthentication.isEnrolledAsync(),
+        ]);
+        if (!hardware || !enrolled)
+          return Alert.alert(
+            tr('settings.appLock.unavailableTitle'),
+            tr('settings.appLock.unavailableMessage'),
+          );
+      }
+      // 잠금을 해제할 때도 기기 소유자인지 확인한다.
+      const result = await LocalAuthentication.authenticateAsync({
+        promptMessage: tr('settings.appLock.prompt'),
+      });
+      if (result.success && useAuthStore.getState().user?.id === user.id)
+        await usePrefs.getState().setAppLock(on);
+    } catch {
+      Alert.alert(tr('common:state.actionFailed'));
+    } finally {
+      setChangingLock(false);
+    }
   };
 
   // 본인인증은 PASS 로고(인증 전이면 흐리게), 소셜 계정은 연결된 계정만 선명한 로고
@@ -143,6 +160,7 @@ export default function SettingsScreen() {
             <Switch
               style={{ alignSelf: 'center' }}
               value={appLock}
+              disabled={changingLock}
               onValueChange={(v) => void toggleLock(v)}
               trackColor={{ true: t.colors.primary }}
               accessibilityLabel={tr('settings.appLock.label')}
