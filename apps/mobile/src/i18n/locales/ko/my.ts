@@ -282,7 +282,6 @@ const ko = {
       ceo: '대표',
       address: '주소',
       bizNo: '사업자등록번호',
-      mailOrderNo: '통신판매업신고',
       privacyOfficer: '개인정보보호책임자',
       hosting: '호스팅',
     },

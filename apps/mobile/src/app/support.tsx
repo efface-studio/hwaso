@@ -55,7 +55,6 @@ export default function SupportScreen() {
     [tr('support.company.ceo'), COMPANY.ceo],
     [tr('support.company.address'), COMPANY.address],
     [tr('support.company.bizNo'), COMPANY.bizNo],
-    [tr('support.company.mailOrderNo'), COMPANY.mailOrderNumber],
     [
       tr('support.company.privacyOfficer'),
       `${COMPANY.privacyOfficer.name} (${COMPANY.privacyOfficer.email})`,
