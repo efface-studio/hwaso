@@ -44,5 +44,6 @@ minimumReleaseAgeExclude:
   - '@img/sharp-win32-x64@0.35.5'
   - sharp@0.35.5
 patchedDependencies:
+  expo-modules-autolinking@57.0.13: patches/expo-modules-autolinking@57.0.13.patch
   query-string@7.1.3: patches/query-string@7.1.3.patch
   react-native-screens@4.26.2: patches/react-native-screens@4.26.2.patch
