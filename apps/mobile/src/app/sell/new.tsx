@@ -16,7 +16,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router, Stack } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Alert, StyleSheet, View } from 'react-native';
+import { Alert, AppState, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AuctionFields,
@@ -34,12 +34,12 @@ import i18n from '@/i18n';
 import { formatDateTime, formatPrice } from '@/i18n/format';
 import { label } from '@/i18n/labels';
 import { api } from '@/lib/api';
+import { createSellDraft } from '@/lib/sell-draft';
 import { useAuthStore } from '@/stores/auth';
 import { useTheme } from '@/theme';
 import { schemaMessage } from '@/i18n/validation';
 import { useReadableGutter } from '@/hooks/use-layout';
 
-const DRAFT_KEY = 'hwaso.sell-draft';
 type Step = 'photos' | 'basic' | 'price' | 'auction' | 'detail' | 'review';
 const issuesToErrors = (issues: { path: PropertyKey[]; message: string }[]) => {
   const out: Record<string, string> = {};
@@ -53,44 +53,8 @@ const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : i18n.t('sell
  * 입력 중인 내용은 이 기기에 임시 저장해 앱을 닫아도 이어서 쓸 수 있다.
  */
 export default function SellNewScreen() {
-  const t = useTheme();
   const { t: tr } = useTranslation(['sell', 'common']);
-  const insets = useSafeAreaInsets();
-  const gutter = useReadableGutter();
-  const qc = useQueryClient();
   const user = useAuthStore((s) => s.user);
-  const scroll = useRef<FormScrollRef>(null);
-  const categories = useQuery({
-    queryKey: ['categories'],
-    queryFn: api.market.categories,
-    staleTime: 600_000,
-  });
-  const [d, setD] = useState<ProductDraft>(emptyDraft);
-  const [auction, setAuction] = useState<AuctionDraft>(defaultAuction);
-  const [step, setStep] = useState<Step>('photos');
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [pending, setPending] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-  const [restored, setRestored] = useState(false);
-
-  useEffect(() => {
-    void AsyncStorage.getItem(DRAFT_KEY)
-      .then((raw) => {
-        if (!raw) return;
-        const saved = JSON.parse(raw) as { d: ProductDraft; auction: AuctionDraft };
-        if (saved.d?.images?.length || saved.d?.title) {
-          setD({ ...emptyDraft(), ...saved.d });
-          setAuction({ ...defaultAuction(), ...saved.auction });
-          setRestored(true);
-        }
-      })
-      .catch(() => undefined) // 임시 저장을 못 읽으면 새로 시작한다
-      .finally(() => setLoaded(true));
-  }, []);
-  useEffect(() => {
-    if (loaded) void AsyncStorage.setItem(DRAFT_KEY, JSON.stringify({ d, auction })).catch(() => undefined);
-  }, [d, auction, loaded]);
-
   if (!user)
     return (
       <Empty
@@ -109,12 +73,65 @@ export default function SellNewScreen() {
       />
     );
 
+  return <SellForm key={user.id} userId={user.id} />;
+}
+
+function SellForm({ userId }: { userId: string }) {
+  const t = useTheme();
+  const { t: tr } = useTranslation(['sell', 'common']);
+  const insets = useSafeAreaInsets();
+  const gutter = useReadableGutter();
+  const qc = useQueryClient();
+  const scroll = useRef<FormScrollRef>(null);
+  const categories = useQuery({
+    queryKey: ['categories'],
+    queryFn: api.market.categories,
+    staleTime: 600_000,
+  });
+  const [d, setD] = useState<ProductDraft>(emptyDraft);
+  const [auction, setAuction] = useState<AuctionDraft>(defaultAuction);
+  const [step, setStep] = useState<Step>('photos');
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [pending, setPending] = useState(false);
+  const [draft] = useState(() => createSellDraft(AsyncStorage, userId));
+  const edited = useRef(false);
+  const submitting = useRef(false);
+  const [restored, setRestored] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void draft.load().then((saved) => {
+      if (!active || edited.current || !saved) return;
+      setD({ ...emptyDraft(), ...saved.d });
+      setAuction({ ...defaultAuction(), ...saved.auction });
+      setRestored(true);
+    });
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') draft.flush();
+    });
+    return () => {
+      active = false;
+      sub.remove();
+      draft.flush();
+    };
+  }, [draft]);
+  useEffect(() => {
+    if (edited.current) draft.schedule({ d, auction });
+  }, [d, auction, draft]);
+
   const steps: Step[] =
     d.saleType === 'AUCTION'
       ? ['photos', 'basic', 'price', 'auction', 'detail', 'review']
       : ['photos', 'basic', 'price', 'detail', 'review'];
   const idx = steps.indexOf(step);
-  const set = <K extends keyof ProductDraft>(k: K, v: ProductDraft[K]) => setD((x) => ({ ...x, [k]: v }));
+  const set = <K extends keyof ProductDraft>(k: K, v: ProductDraft[K]) => {
+    edited.current = true;
+    setD((x) => ({ ...x, [k]: v }));
+  };
+  const updateAuction = (patch: Partial<AuctionDraft>) => {
+    edited.current = true;
+    setAuction((x) => ({ ...x, ...patch }));
+  };
   const withIncrement = (a: AuctionDraft) => ({
     ...a,
     bidIncrement: a.bidIncrement ?? (a.startPrice ? suggestIncrement(a.startPrice) : null),
@@ -157,7 +174,8 @@ export default function SellNewScreen() {
   };
 
   const submit = async () => {
-    if (!validate('review')) return;
+    if (submitting.current || !validate('review')) return;
+    submitting.current = true;
     setPending(true);
     try {
       const isAuction = d.saleType === 'AUCTION';
@@ -169,17 +187,18 @@ export default function SellNewScreen() {
           await api.auctions.schedule(a.id);
         } catch (e) {
           // 작품은 만들어졌으니 경매 조건만 다시 정하게 한다
-          await AsyncStorage.removeItem(DRAFT_KEY);
+          await draft.discard();
           Alert.alert(tr('auction.scheduleFailed'), tr('new.scheduleFailedMessage', { message: errMsg(e) }));
           router.replace({ pathname: '/sell/[id]/auction', params: { id: product.id } });
           return;
         }
       }
-      await AsyncStorage.removeItem(DRAFT_KEY);
+      await draft.discard();
       void qc.invalidateQueries({ queryKey: ['seller'] });
       Alert.alert(tr('new.created'), isAuction ? tr('new.auctionScheduled') : undefined);
       router.replace({ pathname: '/products/[id]', params: { id: product.id } });
     } catch (e) {
+      submitting.current = false;
       Alert.alert(tr('new.createFailed'), errMsg(e));
     } finally {
       setPending(false);
@@ -231,6 +250,8 @@ export default function SellNewScreen() {
               size="sm"
               variant="ghost"
               onPress={() => {
+                edited.current = false;
+                void draft.discard();
                 setD(emptyDraft());
                 setAuction(defaultAuction());
                 setRestored(false);
@@ -243,9 +264,7 @@ export default function SellNewScreen() {
           <BasicFields d={d} set={set} categories={categories.data ?? []} errors={errors} />
         )}
         {step === 'price' && <PriceFields d={d} set={set} errors={errors} />}
-        {step === 'auction' && (
-          <AuctionFields a={auction} set={(p) => setAuction((x) => ({ ...x, ...p }))} errors={errors} />
-        )}
+        {step === 'auction' && <AuctionFields a={auction} set={updateAuction} errors={errors} />}
         {step === 'detail' && (
           <>
             <Text variant="small" color="muted">
