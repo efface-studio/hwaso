@@ -20,10 +20,11 @@ export interface BlockedUser {
 export const chatApi = (http: Http) => ({
   open: (productId: string) => http.post<{ id: string }>('/chat/rooms', { productId }),
   rooms: () => http.get<ChatRoomDto[]>('/chat/rooms'),
-  room: (roomId: string) => http.get<ChatRoomDto>(`/chat/rooms/${id(roomId)}`),
+  room: (roomId: string, signal?: AbortSignal) =>
+    http.get<ChatRoomDto>(`/chat/rooms/${id(roomId)}`, undefined, signal),
   unreadCount: () => http.get<{ unreadCount: number }>('/chat/unread-count'),
-  messages: (roomId: string, before?: string) =>
-    http.get<Page<ChatMessageDto>>(`/chat/rooms/${id(roomId)}/messages`, { before }),
+  messages: (roomId: string, before?: string, signal?: AbortSignal) =>
+    http.get<Page<ChatMessageDto>>(`/chat/rooms/${id(roomId)}/messages`, { before }, signal),
   send: (roomId: string, body: SendMessageInput) =>
     http.post<ChatMessageDto>(`/chat/rooms/${id(roomId)}/messages`, body),
   deleteMessage: (roomId: string, messageId: string) =>

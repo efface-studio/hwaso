@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { ArtistCardDto } from '@shop/shared';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -7,7 +8,7 @@ import { Text } from '@/components/ui/text';
 import { useTheme } from '@/theme';
 
 /** 홈 인기 작가 가로 목록 */
-export function ArtistRail({ artists }: { artists: ArtistCardDto[] }) {
+export const ArtistRail = memo(function ArtistRail({ artists }: { artists: ArtistCardDto[] }) {
   const t = useTheme();
   const { t: tr } = useTranslation('home');
   if (!artists.length) return null;
@@ -59,7 +60,7 @@ export function ArtistRail({ artists }: { artists: ArtistCardDto[] }) {
       />
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   section: { paddingTop: 24 },

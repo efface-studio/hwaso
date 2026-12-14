@@ -29,9 +29,9 @@ const haptic = (type: Haptics.NotificationFeedbackType) => {
   if (Platform.OS !== 'web') void Haptics.notificationAsync(type);
 };
 
-function Countdown({ a }: { a: AuctionDto }) {
+function Countdown({ a, active }: { a: AuctionDto; active: boolean }) {
   const { t: tr } = useTranslation(['product', 'common']);
-  const now = useServerNow();
+  const now = useServerNow(active && (a.status === 'LIVE' || a.status === 'SCHEDULED'));
   const target = a.status === 'SCHEDULED' ? Date.parse(a.startsAt) : Date.parse(a.endsAt);
   const left = Math.max(0, target - now);
   const urgent = a.status === 'LIVE' && left < 60_000;
@@ -239,7 +239,7 @@ export default function AuctionScreen() {
   const details = (
     <>
       <View style={[styles.panel, { borderColor: t.colors.border }]}>
-        <Countdown a={a} />
+        <Countdown a={a} active={live.active} />
         <View>
           <Text variant="caption" color="muted">
             {a.bidCount ? tr('auction.currentPrice') : tr('auction.startPrice')}

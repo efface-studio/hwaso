@@ -54,15 +54,15 @@ export function AnimatedSplash({ ready, onFinish }: { ready: boolean; onFinish: 
       return;
     }
     const pop = withSequence(
-      withTiming(1, { duration: 220, easing: easeOut }),
-      withSpring(0, { damping: 7, stiffness: 170 }),
+      withTiming(1, { duration: 150, easing: easeOut }),
+      withSpring(0, { damping: 11, stiffness: 280 }),
     );
-    square.value = withDelay(120, pop);
-    circle.value = withDelay(260, pop);
-    lift.value = withDelay(620, withSpring(1, { damping: 15, stiffness: 120 }));
+    square.value = withDelay(20, pop);
+    circle.value = withDelay(115, pop);
+    lift.value = withDelay(260, withSpring(1, { damping: 18, stiffness: 220 }));
     word.value = withDelay(
-      720,
-      withTiming(1, { duration: 480, easing: easeOut }, (finished) => {
+      330,
+      withTiming(1, { duration: 270, easing: easeOut }, (finished) => {
         if (finished) scheduleOnRN(setIntroDone, true);
       }),
     );
@@ -72,7 +72,7 @@ export function AnimatedSplash({ ready, onFinish }: { ready: boolean; onFinish: 
     if (!introDone || !ready) return;
     exit.value = withTiming(
       1,
-      { duration: reduceMotion ? 220 : 520, easing: Easing.inOut(Easing.cubic) },
+      { duration: reduceMotion ? 150 : 270, easing: Easing.inOut(Easing.cubic) },
       (finished) => {
         if (finished) scheduleOnRN(onFinish);
       },

@@ -1,59 +1,45 @@
-import { AppState } from 'react-native';
 import { useSyncExternalStore } from 'react';
-import { api } from './api';
 
-/**
- * 서버 기준 시계 (docs/AUCTION.md §9) — 기기 시계를 믿지 않는다.
- * offset = serverTime - (요청 시각 + RTT/2). 모든 카운트다운이 하나의 1초 타이머를 공유한다.
- */
+/** 경매 상세와 입장 응답에 포함된 서버 시각을 이용한다 (docs/AUCTION.md §9). */
 let offset = 0;
-let syncing: Promise<void> | null = null;
-const listeners = new Set<() => void>();
-let timer: ReturnType<typeof setInterval> | null = null;
+let lastRequest = 0;
 let now = Date.now();
+const listeners = new Set<() => void>();
+let timer: ReturnType<typeof setInterval> | undefined;
 
-export function syncServerTime(): Promise<void> {
-  syncing ??= (async () => {
-    const start = Date.now();
-    try {
-      const { serverTime } = await api.time();
-      offset = Date.parse(serverTime) - (start + (Date.now() - start) / 2);
-    } catch {
-      // 실패하면 마지막 offset 을 유지한다
-    } finally {
-      syncing = null;
-    }
-  })();
-  return syncing;
+function tick() {
+  now = Date.now() + offset;
+  listeners.forEach((notify) => notify());
 }
 
-export const serverNow = () => Date.now() + offset;
+export function recordServerTime(serverTime: string, start: number) {
+  const server = Date.parse(serverTime);
+  const end = Date.now();
+  if (!Number.isFinite(server) || start < lastRequest || end < start) return;
+  lastRequest = start;
+  offset = server - (start + (end - start) / 2);
+  tick();
+}
 
 function subscribe(cb: () => void) {
   listeners.add(cb);
   if (!timer) {
-    void syncServerTime();
-    now = serverNow();
-    timer = setInterval(() => {
-      now = serverNow();
-      listeners.forEach((l) => l());
-    }, 1000);
+    now = Date.now() + offset;
+    timer = setInterval(tick, 1000);
   }
   return () => {
     listeners.delete(cb);
-    if (listeners.size === 0 && timer) {
+    if (listeners.size === 0) {
       clearInterval(timer);
-      timer = null;
+      timer = undefined;
     }
   };
 }
 
-// 앱이 백그라운드에서 돌아오면 다시 맞춘다 (절전 중 시계가 어긋날 수 있다)
-AppState.addEventListener('change', (s) => {
-  if (s === 'active') void syncServerTime();
-});
+const paused = () => () => undefined;
+const snapshot = () => now;
 
-/** 1초마다 갱신되는 서버 기준 현재 시각(ms) */
-export function useServerNow(): number {
-  return useSyncExternalStore(subscribe, () => now);
+/** 화면에 보이는 진행·예정 경매만 하나의 타이머를 공유한다. */
+export function useServerNow(active: boolean): number {
+  return useSyncExternalStore(active ? subscribe : paused, snapshot, snapshot);
 }

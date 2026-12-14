@@ -60,24 +60,32 @@ export function AppSync() {
   useEffect(() => {
     if (!userId) return;
     const socket = getRealtime();
-    const chat: ServerToClientEvents['CHAT_MESSAGE'] = () => {
-      void qc.invalidateQueries({ queryKey: ['chat', 'rooms'] });
-      void qc.invalidateQueries({ queryKey: ['chat', 'unread'] });
+    // 짧은 시간에 들어온 메시지·읽음 이벤트는 목록별로 한 번만 반영한다.
+    let chatTimer: ReturnType<typeof setTimeout> | undefined;
+    const refreshChat = () => {
+      if (chatTimer !== undefined) return;
+      chatTimer = setTimeout(() => {
+        chatTimer = undefined;
+        void qc.invalidateQueries({ queryKey: ['chat', 'rooms'] });
+        void qc.invalidateQueries({ queryKey: ['chat', 'unread'] });
+      }, 160);
     };
-    const read: ServerToClientEvents['CHAT_READ'] = () =>
-      void qc.invalidateQueries({ queryKey: ['chat', 'unread'] });
+    const read: ServerToClientEvents['CHAT_READ'] = (p) => {
+      if (p.userId === userId) refreshChat();
+    };
     const noti: ServerToClientEvents['NOTIFICATION'] = ({ unreadCount }) => {
       qc.setQueryData(['notifications', 'unread'], { unreadCount });
       void qc.invalidateQueries({ queryKey: ['notifications', 'list'] });
     };
     const order: ServerToClientEvents['ORDER_STATUS_UPDATED'] = () =>
       void qc.invalidateQueries({ queryKey: ['orders'] });
-    socket.on('CHAT_MESSAGE', chat);
+    socket.on('CHAT_MESSAGE', refreshChat);
     socket.on('CHAT_READ', read);
     socket.on('NOTIFICATION', noti);
     socket.on('ORDER_STATUS_UPDATED', order);
     return () => {
-      socket.off('CHAT_MESSAGE', chat);
+      clearTimeout(chatTimer);
+      socket.off('CHAT_MESSAGE', refreshChat);
       socket.off('CHAT_READ', read);
       socket.off('NOTIFICATION', noti);
       socket.off('ORDER_STATUS_UPDATED', order);

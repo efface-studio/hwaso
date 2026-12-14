@@ -60,7 +60,7 @@ export function ProductGrid({
       contentContainerStyle={{ flexGrow: 1, gap: 20, paddingBottom: 32 }}
       contentInsetAdjustmentBehavior="automatic"
       style={{ backgroundColor: t.colors.background }}
-      onEndReached={() => q.hasNextPage && !q.isFetchingNextPage && void q.fetchNextPage()}
+      onEndReached={() => q.hasNextPage && !q.isFetching && void q.fetchNextPage({ cancelRefetch: false })}
       onEndReachedThreshold={0.6}
       refreshControl={<AppRefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} />}
     />
