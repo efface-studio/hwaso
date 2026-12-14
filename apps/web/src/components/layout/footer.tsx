@@ -102,7 +102,7 @@ export function Footer() {
             있습니다.
           </p>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="tabular">© {year} Hwaso Inc. All rights reserved.</p>
+            <p className="tabular">© {year} Hwaso. All rights reserved.</p>
             <p>
               Created by{' '}
               <a
