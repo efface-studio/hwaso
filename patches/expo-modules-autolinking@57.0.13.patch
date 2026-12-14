@@ -1,0 +1,31 @@
+diff --git a/scripts/ios/replace-xcframework.js b/scripts/ios/replace-xcframework.js
+--- a/scripts/ios/replace-xcframework.js
++++ b/scripts/ios/replace-xcframework.js
+@@ -120,11 +120,6 @@
+   const stateFile = path.join(artifactsDir, `${name}.last_config`);
+   const linkPath = path.join(xcframeworksDir, `${name}.xcframework`);
+-
+-  // Trust the state file only when the symlink is still present — an externally
+-  // deleted symlink (e.g. clear_cocoapods_cache wiping the pod dir) must trigger
+-  // a re-link even if the state file claims the right config.
+-  if (readState(stateFile) === configLower && fs.existsSync(linkPath)) return;
+-
++
+   const target = path.join(sourceBase, configLower, `${name}.xcframework`);
+   if (!fs.existsSync(target)) {
+     console.error(
+@@ -132,6 +127,13 @@
+     );
+     process.exit(1);
+   }
+-
++
++  // A repeated pod install can reset the symlink without updating the build cache.
++  if (
++    readState(stateFile) === configLower &&
++    fs.existsSync(linkPath) &&
++    fs.realpathSync(linkPath) === fs.realpathSync(target)
++  ) return;
++
+   fs.rmSync(linkPath, { recursive: true, force: true });
+   fs.symlinkSync(target, linkPath);
