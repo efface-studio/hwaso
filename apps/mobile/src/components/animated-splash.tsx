@@ -19,6 +19,7 @@ import { useTheme } from '@/theme';
 
 /** 네이티브 스플래시(app.config.ts expo-splash-screen imageWidth)와 같은 크기 */
 const MARK_SIZE = 160;
+const EXIT_FALLBACK_MS = 1_800;
 const easeOut = Easing.out(Easing.cubic);
 
 /**
@@ -43,8 +44,18 @@ export function AnimatedSplash({ ready, onFinish }: { ready: boolean; onFinish: 
   const onLayout = () => {
     if (started) return;
     setStarted(true);
-    void SplashScreen.hideAsync();
+    SplashScreen.hide();
   };
+
+  // 설정·로그인 복구가 모두 끝난 뒤에도 레이아웃이나 애니메이션 콜백이 오지 않으면 종료한다.
+  useEffect(() => {
+    if (!ready) return;
+    const timer = setTimeout(() => {
+      SplashScreen.hide();
+      onFinish();
+    }, EXIT_FALLBACK_MS);
+    return () => clearTimeout(timer);
+  }, [ready, onFinish]);
 
   useEffect(() => {
     if (!started) return;
