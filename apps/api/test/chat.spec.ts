@@ -143,6 +143,31 @@ describe('rooms', () => {
 });
 
 describe('messages', () => {
+  it('같은 시각에 저장된 메시지도 페이지 경계에서 누락하거나 중복하지 않는다', async () => {
+    const { buyer, seller, roomId } = await setup();
+    const at = new Date();
+    await t.prisma.chatMessage.createMany({
+      data: Array.from({ length: 53 }, (_, index) => ({
+        roomId,
+        senderId: buyer.id,
+        kind: 'TEXT' as const,
+        body: `동시 전송 ${index}`,
+        createdAt: index === 0 ? new Date(at.getTime() - 1) : at,
+      })),
+    });
+    const path = `/api/v1/chat/rooms/${roomId}/messages`;
+    const first = await t.http.get(path).set(seller.auth).expect(200);
+    expect(first.body.nextCursor).toBeTruthy();
+    const next = await t.http.get(path).query({ before: first.body.nextCursor }).set(seller.auth).expect(200);
+    const messages: { id: string; body: string }[] = [...first.body.items, ...next.body.items];
+    expect(messages).toHaveLength(53);
+    expect(new Set(messages.map((m) => m.id)).size).toBe(53);
+    expect(messages.at(-1)?.body).toBe('동시 전송 0');
+    expect(next.body.nextCursor).toBeNull();
+    const missing = await t.http.get(path).query({ before: 'unknown' }).set(seller.auth).expect(200);
+    expect(missing.body).toEqual({ items: [], nextCursor: null });
+  });
+
   it('a retried send with the same clientId stores one message', async () => {
     const { buyer, roomId } = await setup();
     const clientId = `c-${++seq}-${Date.now()}`;

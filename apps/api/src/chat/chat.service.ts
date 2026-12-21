@@ -359,16 +359,21 @@ export class ChatService {
     const [{ mine }, pivot] = await Promise.all([
       this.member(user, roomId),
       before
-        ? this.prisma.chatMessage.findFirst({ where: { id: before, roomId }, select: { createdAt: true } })
+        ? this.prisma.chatMessage.findFirst({
+            where: { id: before, roomId },
+            select: { id: true, createdAt: true },
+          })
         : null,
     ]);
+    if (before && !pivot) return { items: [], nextCursor: null };
     const rows = await this.prisma.chatMessage.findMany({
       where: {
         roomId,
-        createdAt: {
-          ...(pivot ? { lt: pivot.createdAt } : {}),
-          ...(mine?.hiddenAt ? { gt: mine.hiddenAt } : {}),
-        },
+        ...(mine?.hiddenAt ? { createdAt: { gt: mine.hiddenAt } } : {}),
+        // 같은 밀리초에 온 메시지도 정렬과 같은 기준으로 이어서 읽는다.
+        OR: pivot
+          ? [{ createdAt: { lt: pivot.createdAt } }, { createdAt: pivot.createdAt, id: { lt: pivot.id } }]
+          : undefined,
       },
       include: messageInclude,
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
