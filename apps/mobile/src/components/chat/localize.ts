@@ -7,6 +7,7 @@ import {
 } from '@shop/shared';
 import i18n from '@/i18n';
 import { formatRelative } from '@/i18n/format';
+import { stickerFor } from './stickers';
 
 /**
  * 서버(@shop/shared)가 한국어로 만든 채팅 문구를 지금 언어로 바꾼다.
@@ -28,6 +29,10 @@ const DELETED_PREVIEW = chatPreview({ kind: 'TEXT', body: null, deleted: true })
 export function localizePreview(p: { kind: ChatMessageKind; preview: string; deleted?: boolean }): string {
   if (p.deleted || p.preview === DELETED_PREVIEW) return i18n.t('chat:message.deleted');
   switch (p.kind) {
+    case 'TEXT': {
+      const sticker = stickerFor(p.preview);
+      return sticker ? i18n.t(`chat:stickers.${sticker.id}`) : p.preview;
+    }
     case 'IMAGE': {
       const count = Number(/\d+/.exec(p.preview)?.[0] ?? 1);
       return count > 1 ? i18n.t('chat:preview.photos', { count }) : i18n.t('chat:preview.photo');

@@ -80,12 +80,16 @@ export function AppSync() {
     const order: ServerToClientEvents['ORDER_STATUS_UPDATED'] = () =>
       void qc.invalidateQueries({ queryKey: ['orders'] });
     socket.on('CHAT_MESSAGE', refreshChat);
+    socket.on('CHAT_MESSAGE_DELETED', refreshChat);
+    socket.on('connect', refreshChat);
     socket.on('CHAT_READ', read);
     socket.on('NOTIFICATION', noti);
     socket.on('ORDER_STATUS_UPDATED', order);
     return () => {
       clearTimeout(chatTimer);
       socket.off('CHAT_MESSAGE', refreshChat);
+      socket.off('CHAT_MESSAGE_DELETED', refreshChat);
+      socket.off('connect', refreshChat);
       socket.off('CHAT_READ', read);
       socket.off('NOTIFICATION', noti);
       socket.off('ORDER_STATUS_UPDATED', order);

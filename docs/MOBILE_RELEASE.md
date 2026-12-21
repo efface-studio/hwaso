@@ -73,10 +73,12 @@ npx expo-updates codesigning:generate --key-output-directory ~/.config/hwaso/ota
 ### 앱 설정 (`apps/mobile/app.config.ts`)
 
 - `updates.url` = `EXPO_PUBLIC_API_URL` + `/ota/manifest`. API 주소가 없는 빌드(개발 빌드)는 OTA 를 끈다.
+- Metro 변환 캐시는 `EXPO_PUBLIC_*` 값별로 구분한다. 배포 전에는 아카이브의 `Expo.plist`와 `main.jsbundle`이 모두 운영 주소를 사용하는지 확인한다.
 - `runtimeVersion: { policy: 'fingerprint' }` — 네이티브 모듈·설정·패치가 바뀌면 런타임 버전이 저절로 바뀌어 옛 바이너리에 맞지 않는 번들이 내려가지 않는다. fingerprint 에는 앱 설정(환경 변수 포함)이 들어가므로 **배포는 스토어 빌드와 같은 소스·같은 `.env` 로** 해야 한다.
 - `checkAutomatically: 'ON_LOAD'`, `fallbackToCacheTimeout: 0` — 실행을 기다리게 하지 않는다. 실행할 때 확인해 뒤에서 받아 두고 **다음 실행 때** 적용한다.
 - `requestHeaders['expo-channel-name']` = `OTA_CHANNEL` (기본 `production`).
-- 앱으로 돌아올 때도 15분에 한 번 다시 확인한다 (`src/lib/ota.tsx` `OtaSync`). 매니페스트 `extra.critical` 이 참인 업데이트(`--critical`)만 받는 즉시 안내하고 다시 시작한다.
+- 앱 복귀 또는 전경에서 네트워크가 복구될 때 마지막 확인 후 15분이 지났으면 다시 확인한다 (`src/lib/ota.tsx` `OtaSync`). 네이티브 다운로드가 매니페스트를 직접 확인하므로 보통 요청 한 번이면 된다. 적용 대기 중이거나 비상 실행 중이면 먼저 버전과 적용 가능 여부를 확인한다. 실패한 뒤에는 1분 이상 지난 다음 복귀·재연결 때 다시 시도한다.
+- 매니페스트 `extra.critical` 이 참인 업데이트(`--critical`)만 앱이 화면에 보일 때 재시작을 안내한다.
 
 ### 배포 (`pnpm --filter @shop/mobile ota:publish`)
 
@@ -90,7 +92,7 @@ pnpm --filter @shop/mobile ota:publish -- --message "판매 탭 문구 수정"
 스크립트가 하는 일:
 
 1. `expo export` 로 플랫폼별 번들·에셋을 만든다 (`dist-ota/`).
-2. 각 파일을 `POST /ota/assets` 로 올린다 (`x-ota-publish-token`). 같은 파일은 같은 주소라 다시 올려도 무해하다.
+2. 각 파일을 `POST /ota/assets` 로 올린다 (`x-ota-publish-token`). 같은 export에서 경로·형식·확장자가 같은 공통 파일은 한 번만 전송하고 두 플랫폼의 목록에 각각 포함한다.
 3. `expo-updates runtimeversion:resolve` 로 런타임 버전을 계산하고, `expo config` 결과(`extra.expoClient`)와 함께 `POST /ota/updates` 로 등록한다.
 4. 앱은 `platform`·`runtimeVersion`·`channel` 이 모두 같은 최신 ACTIVE 업데이트만 받는다.
 

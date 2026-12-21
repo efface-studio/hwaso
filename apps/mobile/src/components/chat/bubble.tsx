@@ -1,4 +1,3 @@
-import type { ChatMessageDto, SendMessageInput } from '@shop/shared';
 import { Link } from 'expo-router';
 import { memo, useMemo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
@@ -8,8 +7,9 @@ import { MediaImage } from '@/components/ui/media-image';
 import { Text } from '@/components/ui/text';
 import { dateTimeFormat, formatPrice, formatTime } from '@/i18n/format';
 import { useTheme } from '@/theme';
-
-export type PendingMessage = ChatMessageDto & { pending?: 'sending' | 'failed'; retry?: SendMessageInput };
+import { StickerImage } from './sticker-image';
+import { stickerFor } from './stickers';
+import type { PendingMessage } from './history';
 
 function Body({ m }: { m: PendingMessage }) {
   const t = useTheme();
@@ -177,32 +177,41 @@ export const Bubble = memo(function Bubble({
   // 보낸 시각은 메시지·언어가 바뀔 때만 다시 계산한다
   const time = useMemo(() => formatTime(m.createdAt), [m.createdAt, i18n.language]);
   if (m.kind === 'SYSTEM') return <SystemLine m={m} />;
+  const sticker = !m.deleted && m.kind === 'TEXT' ? stickerFor(m.body) : undefined;
   const card = m.kind !== 'TEXT' && !m.deleted;
   return (
     <View style={{ alignItems: mine ? 'flex-end' : 'flex-start', gap: 4 }}>
-      <View style={[styles.line, mine && { flexDirection: 'row-reverse' }]}>
+      <View style={[styles.line, card && styles.cardLine, mine && { flexDirection: 'row-reverse' }]}>
         <Pressable
           onLongPress={() => onLongPress(m)}
+          accessibilityLabel={sticker ? tr(`stickers.${sticker.id}`) : undefined}
           accessibilityHint={tr('message.longPressHint')}
           style={[
             styles.bubble,
-            card
-              ? {
-                  padding: 8,
-                  borderWidth: StyleSheet.hairlineWidth,
-                  borderColor: t.colors.border,
-                  backgroundColor: t.colors.surface,
-                }
-              : { backgroundColor: mine ? t.colors.primarySoft : t.colors.surface2 },
+            sticker
+              ? styles.sticker
+              : card
+                ? {
+                    paddingHorizontal: 8,
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: t.colors.border,
+                    backgroundColor: t.colors.surface,
+                  }
+                : { backgroundColor: mine ? t.colors.primarySoft : t.colors.surface2 },
             m.pending === 'sending' && { opacity: 0.6 },
           ]}
         >
           {m.replyTo && replyAuthor && <Quote reply={m.replyTo} author={replyAuthor} />}
-          <Body m={m} />
+          {sticker ? <StickerImage sticker={sticker} size={116 * t.scale} /> : <Body m={m} />}
         </Pressable>
         <View style={{ alignItems: mine ? 'flex-end' : 'flex-start' }}>
           {m.pending === 'failed' ? (
-            <Pressable accessibilityRole="button" onPress={() => onRetry(m)} hitSlop={8}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={tr('message.retry')}
+              onPress={() => onRetry(m)}
+              style={({ pressed }) => [styles.retry, pressed && { opacity: 0.6 }]}
+            >
               <Text variant="caption" color="destructive">
                 {tr('message.retry')}
               </Text>
@@ -233,6 +242,7 @@ export const Bubble = memo(function Bubble({
 });
 
 const styles = StyleSheet.create({
+  sticker: { paddingHorizontal: 2, paddingVertical: 2 },
   quote: { borderLeftWidth: 2, paddingLeft: 8, marginBottom: 6 },
   grid: { width: 204, flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
   cell: { width: 100, height: 100, borderRadius: 6, overflow: 'hidden' },
@@ -249,6 +259,9 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   line: { flexDirection: 'row', alignItems: 'flex-end', gap: 6, maxWidth: '80%' },
+  // 좁은 화면에서는 사진과 카드가 잘리지 않도록 시간·재전송 버튼을 다음 줄에 배치한다.
+  cardLine: { maxWidth: '100%', flexWrap: 'wrap' },
+  retry: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' },
   bubble: { borderRadius: 16, paddingHorizontal: 14, paddingVertical: 8, overflow: 'hidden', flexShrink: 1 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, width: 220 },
   thumb: { width: 52, height: 52, overflow: 'hidden' },
