@@ -16,6 +16,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { OTA_PLATFORMS, type OtaAsset, type OtaPlatform, type OtaUpdateDto } from '@shop/shared';
+import { createAssetUploader } from './ota-assets';
 
 const ROOT = path.join(import.meta.dirname, '..');
 const OUT = path.join(ROOT, 'dist-ota');
@@ -102,7 +103,13 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
   return out;
 }
 
-async function publish(platform: OtaPlatform, api: string, token: string, expoClient: unknown) {
+async function publish(
+  platform: OtaPlatform,
+  api: string,
+  token: string,
+  expoClient: unknown,
+  uploadAsset: ReturnType<typeof createAssetUploader>,
+) {
   const runtimeVersion = (
     JSON.parse(run('npx', ['expo-updates', 'runtimeversion:resolve', '--platform', platform])) as {
       runtimeVersion: string | null;
@@ -114,10 +121,10 @@ async function publish(platform: OtaPlatform, api: string, token: string, expoCl
   const files = meta.fileMetadata[platform];
   if (!files) throw new Error(`${platform} 번들이 없어요`);
 
-  log(`[${platform}] 런타임 ${runtimeVersion.slice(0, 12)}… · 자산 ${files.assets.length}개 업로드`);
-  const launchAsset = await upload(api, token, files.bundle, 'application/javascript', '.bundle');
+  log(`[${platform}] 런타임 ${runtimeVersion.slice(0, 12)}… · 자산 ${files.assets.length}개`);
+  const launchAsset = await uploadAsset(files.bundle, 'application/javascript', '.bundle');
   const assets = await mapLimit(files.assets, 6, (a) =>
-    upload(api, token, a.path, CONTENT_TYPES[a.ext.toLowerCase()] ?? 'application/octet-stream', `.${a.ext}`),
+    uploadAsset(a.path, CONTENT_TYPES[a.ext.toLowerCase()] ?? 'application/octet-stream', `.${a.ext}`),
   );
 
   const res = await fetch(`${api}/ota/updates`, {
@@ -165,7 +172,8 @@ async function main() {
   // 앱이 Constants.expoConfig 로 읽는 설정 — 매니페스트 extra.expoClient 로 내려준다
   const expoClient = JSON.parse(run('npx', ['expo', 'config', '--type', 'public', '--json'])) as unknown;
 
-  for (const p of platforms) await publish(p, api, token, expoClient);
+  const uploadAsset = createAssetUploader((file, type, ext) => upload(api, token, file, type, ext));
+  for (const p of platforms) await publish(p, api, token, expoClient, uploadAsset);
 }
 
 main().catch((err: unknown) => {

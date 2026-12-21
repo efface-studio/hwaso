@@ -1,10 +1,12 @@
+import { onlineManager } from '@tanstack/react-query';
 import * as Updates from 'expo-updates';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, AppState } from 'react-native';
 
-/** 앱으로 돌아올 때마다 확인하지 않는다 — 마지막 확인 뒤 이만큼 지나야 다시 묻는다 */
-const RECHECK_MS = 15 * 60_000;
+import { createOtaRefresh } from './ota-refresh';
+
+const canFetch = () => AppState.currentState === 'active' && onlineManager.isOnline();
 
 /** 서버가 매니페스트 extra.critical 로 표시한 업데이트 (docs/MOBILE_RELEASE.md 「OTA 업데이트」) */
 function isCritical(update: Updates.UseUpdatesReturnType['downloadedUpdate']): boolean {
@@ -18,33 +20,65 @@ function isCritical(update: Updates.UseUpdatesReturnType['downloadedUpdate']): b
  */
 export function OtaSync() {
   const { t: tr } = useTranslation();
-  const { isUpdatePending, downloadedUpdate, isStartupProcedureRunning } = Updates.useUpdates();
-  const lastCheck = useRef(Date.now());
-  const busy = useRef(false);
+  const {
+    isUpdatePending,
+    downloadedUpdate,
+    isStartupProcedureRunning,
+    isChecking,
+    isDownloading,
+    isRestarting,
+  } = Updates.useUpdates();
+  const [refresh] = useState(() => createOtaRefresh(Updates));
+  const pendingId = downloadedUpdate?.updateId;
   const alerted = useRef(false);
 
   useEffect(() => {
     if (!Updates.isEnabled || __DEV__) return;
+    const resume = () =>
+      void refresh(
+        { isStartupProcedureRunning, isChecking, isDownloading, isRestarting, isUpdatePending },
+        pendingId,
+        canFetch,
+      );
     const sub = AppState.addEventListener('change', (state) => {
-      if (state !== 'active' || busy.current || Date.now() - lastCheck.current < RECHECK_MS) return;
-      busy.current = true;
-      lastCheck.current = Date.now();
-      // 실패해도 조용히 넘어간다 — 다음에 돌아올 때 다시 확인한다
-      void Updates.checkForUpdateAsync()
-        .then((r) => (r.isAvailable || r.isRollBackToEmbedded ? Updates.fetchUpdateAsync() : undefined))
-        .catch(() => undefined)
-        .finally(() => (busy.current = false));
+      if (state === 'active') resume();
     });
-    return () => sub.remove();
-  }, []);
+    const unsubscribe = onlineManager.subscribe((online) => {
+      if (online) resume();
+    });
+    return () => {
+      sub.remove();
+      unsubscribe();
+    };
+  }, [
+    refresh,
+    isStartupProcedureRunning,
+    isChecking,
+    isDownloading,
+    isRestarting,
+    isUpdatePending,
+    pendingId,
+  ]);
 
   const critical = isUpdatePending && !isStartupProcedureRunning && isCritical(downloadedUpdate);
   useEffect(() => {
-    if (!critical || alerted.current) return;
-    alerted.current = true;
-    Alert.alert(tr('update.criticalTitle'), tr('update.criticalMessage'), [
-      { text: tr('update.restart'), onPress: () => void Updates.reloadAsync().catch(() => undefined) },
-    ]);
+    if (!critical) return;
+    const show = () => {
+      if (AppState.currentState !== 'active' || alerted.current) return;
+      alerted.current = true;
+      Alert.alert(tr('update.criticalTitle'), tr('update.criticalMessage'), [
+        {
+          text: tr('update.restart'),
+          onPress: () =>
+            void Updates.reloadAsync().catch(() => {
+              alerted.current = false;
+            }),
+        },
+      ]);
+    };
+    show();
+    const sub = AppState.addEventListener('change', show);
+    return () => sub.remove();
   }, [critical, tr]);
 
   return null;
