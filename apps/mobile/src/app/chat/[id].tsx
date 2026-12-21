@@ -5,20 +5,24 @@ import {
   chatPreview,
   type ChatMessageDto,
   type ChatRoomDto,
-  type Page,
   type SendMessageInput,
   type ServerToClientEvents,
 } from '@shop/shared';
-import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
+import { skipToken, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, router, Stack, useLocalSearchParams, type NativeStackNavigationOptions } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, FlatList, Pressable, StyleSheet, View, type ListRenderItem } from 'react-native';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Alert, FlatList, Platform, Pressable, StyleSheet, View, type ListRenderItem } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppointmentSheet } from '@/components/chat/appointment-sheet';
-import { Bubble, type PendingMessage } from '@/components/chat/bubble';
+import { Bubble } from '@/components/chat/bubble';
+import {
+  createChatHistory,
+  messageKey,
+  visibleMessages,
+  type PendingMessage,
+} from '@/components/chat/history';
 import { Composer, type ComposerHandle } from '@/components/chat/composer';
 import { localizePreview, presenceText } from '@/components/chat/localize';
 import { PhrasesSheet } from '@/components/chat/phrases-sheet';
@@ -41,12 +45,17 @@ import { useTheme } from '@/theme';
 import { readable, useReadableGutter } from '@/hooks/use-layout';
 import { useScreenActive } from '@/hooks/use-screen-active';
 
-type Pages = InfiniteData<Page<ChatMessageDto>>;
 const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : i18n.t('common:state.actionFailed'));
 const uuid = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 
 export default function ChatRoomScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const session = useAuthStore((s) => s.version);
+  // 같은 스택에서 다른 방이나 다른 계정으로 바뀔 때 작성 중인 내용이 따라가지 않게 한다.
+  return <ChatRoom key={`${session}:${id}`} id={id} session={session} />;
+}
+
+function ChatRoom({ id, session }: { id: string; session: number }) {
   const t = useTheme();
   const { t: tr } = useTranslation(['chat', 'common']);
   const insets = useSafeAreaInsets();
@@ -56,7 +65,25 @@ export default function ChatRoomScreen() {
   const meId = useAuthStore((s) => s.user?.id);
   const active = useScreenActive();
   const roomKey = useMemo(() => ['chat', 'room', id], [id]);
-  const msgKey = ['chat', 'messages', id];
+  const msgKey = useMemo(() => ['chat', 'messages', id], [id]);
+  const history = useMemo(() => createChatHistory(qc, msgKey), [qc, msgKey]);
+  const outboxKey = useMemo(() => ['chat', 'outbox', session, id], [session, id]);
+  // 방을 다시 열어도 실패한 메시지를 재전송할 수 있도록 현재 세션의 메모리에만 둔다.
+  const { data: pending } = useQuery<PendingMessage[]>({
+    queryKey: outboxKey,
+    queryFn: skipToken,
+    initialData: [],
+  });
+  const setPending = useCallback(
+    (change: (items: PendingMessage[]) => PendingMessage[]) => {
+      if (useAuthStore.getState().version !== session) return;
+      qc.setQueryData<PendingMessage[]>(outboxKey, (items) => items && change(items));
+    },
+    [qc, outboxKey, session],
+  );
+  const [disconnected, setDisconnected] = useState(false);
+  const list = useRef<FlatList<PendingMessage>>(null);
+  const [showLatest, setShowLatest] = useState(false);
   // 접속 상태를 보여주려고 1분마다 다시 불러온다
   const room = useQuery({
     queryKey: roomKey,
@@ -70,10 +97,20 @@ export default function ChatRoomScreen() {
     queryFn: ({ pageParam, signal }) => api.chat.messages(id, pageParam, signal),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
+    refetchInterval: active && disconnected ? 12_000 : false,
     enabled: !!meId && active,
     subscribed: active,
   });
-  const [pending, setPending] = useState<PendingMessage[]>([]);
+  useLayoutEffect(() => {
+    if (msgs.fetchStatus !== 'idle' || !msgs.data) return;
+    history.afterFetch();
+    // 전송 응답과 소켓을 모두 놓쳤어도 재조회에서 저장이 확인되면 재전송 대상에서 뺀다.
+    if (!pending?.length) return;
+    const saved = new Set(msgs.data.pages.flatMap((page) => page.items.map(messageKey)));
+    if (pending.some((m) => saved.has(messageKey(m)))) {
+      setPending((items) => items.filter((m) => !saved.has(messageKey(m))));
+    }
+  }, [history, msgs.fetchStatus, msgs.data, pending, setPending]);
   const [typing, setTyping] = useState(false);
   const [appointment, setAppointment] = useState(false);
   const [phrases, setPhrases] = useState(false);
@@ -81,74 +118,75 @@ export default function ChatRoomScreen() {
   const composer = useRef<ComposerHandle>(null);
   const typingTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  const upsert = useCallback(
-    (m: ChatMessageDto) =>
-      qc.setQueryData<Pages>(['chat', 'messages', id], (d) => {
-        if (!d || d.pages.some((p) => p.items.some((x) => x.id === m.id))) return d;
-        const [first, ...rest] = d.pages;
-        return { ...d, pages: [{ ...first!, items: [m, ...first!.items] }, ...rest] };
-      }),
-    [qc, id],
-  );
   const markDeleted = useCallback(
-    (mid: string) =>
-      qc.setQueryData<Pages>(
-        ['chat', 'messages', id],
-        (d) =>
-          d && {
-            ...d,
-            pages: d.pages.map((p) => ({
-              ...p,
-              items: p.items.map((x) =>
-                x.id === mid ? { ...x, deleted: true, body: null, image: null } : x,
-              ),
-            })),
-          },
-      ),
-    [qc, id],
+    (mid: string) => {
+      history.remove(mid);
+      setReplying((m) => (m?.id === mid ? null : m));
+    },
+    [history],
+  );
+  const received = useCallback(
+    (m: ChatMessageDto) => {
+      if (m.roomId !== id || useAuthStore.getState().version !== session) return;
+      history.receive(m);
+      if (m.senderId === meId && m.clientId) {
+        setPending((items) => items.filter((x) => x.clientId !== m.clientId));
+      }
+    },
+    [history, setPending, meId, session, id],
   );
   const markRead = useCallback(() => {
     void api.chat
       .read(id)
       .then(() => {
         // 연결 중에는 AppSync가 내 CHAT_READ 이벤트를 모아서 반영한다.
-        if (getRealtime().connected) return;
+        if (getRealtime().connected && !disconnected) return;
         void qc.invalidateQueries({ queryKey: ['chat', 'unread'] });
         void qc.invalidateQueries({ queryKey: ['chat', 'rooms'] });
       })
       .catch(() => undefined);
-  }, [id, qc]);
+  }, [id, qc, disconnected]);
 
   useEffect(() => {
     if (!meId || !active) return;
     const socket = getRealtime();
-    const join = () => void socket.emit('chat:join', { roomId: id }, () => undefined);
-    let readTimer: ReturnType<typeof setTimeout> | undefined;
-    const readSoon = () => {
-      if (readTimer !== undefined) return;
-      readTimer = setTimeout(() => {
-        readTimer = undefined;
-        markRead();
-      }, 120);
+    let closed = false;
+    let retryJoin: ReturnType<typeof setTimeout> | undefined;
+    const join = () => {
+      clearTimeout(retryJoin);
+      if (!socket.connected || closed) return;
+      const connection = socket.id;
+      // 비로그인으로도 소켓 연결은 가능하다. 방 입장 응답을 받아야 실제로 구독한 상태다.
+      socket.timeout(5000).emit('chat:join', { roomId: id }, (error, result) => {
+        if (closed || socket.id !== connection || !socket.connected) return;
+        if (!error && result?.ok) {
+          setDisconnected(false);
+          return;
+        }
+        setDisconnected(true);
+        retryJoin = setTimeout(join, 15_000);
+      });
+    };
+    const onDisconnect = () => {
+      clearTimeout(retryJoin);
+      setDisconnected(true);
+      setTyping(false);
     };
     const onMessage: ServerToClientEvents['CHAT_MESSAGE'] = (p) => {
       if (p.roomId !== id) return;
-      upsert(p.message);
-      setPending((ps) => ps.filter((x) => x.clientId !== p.message.clientId));
+      received(p.message);
       // 거래 상태 안내가 오면 상품 바(상태)를 새로 불러온다
       if (p.message.kind === 'SYSTEM') void qc.invalidateQueries({ queryKey: roomKey });
-      if (p.message.senderId !== meId) {
-        setTyping(false);
-        readSoon();
-      }
+      if (p.message.senderId !== meId) setTyping(false);
     };
     const onDeleted: ServerToClientEvents['CHAT_MESSAGE_DELETED'] = (p) =>
       p.roomId === id && markDeleted(p.messageId);
     const onRead: ServerToClientEvents['CHAT_READ'] = (p) => {
       if (p.roomId !== id || p.userId === meId) return;
-      qc.setQueryData<ChatRoomDto>(
-        ['chat', 'room', id],
-        (r) => r && { ...r, counterpartLastReadAt: p.lastReadAt },
+      qc.setQueryData<ChatRoomDto>(['chat', 'room', id], (r) =>
+        r && (!r.counterpartLastReadAt || p.lastReadAt > r.counterpartLastReadAt)
+          ? { ...r, counterpartLastReadAt: p.lastReadAt }
+          : r,
       );
     };
     const onTyping: ServerToClientEvents['CHAT_TYPING'] = (p) => {
@@ -159,19 +197,21 @@ export default function ChatRoomScreen() {
     };
     const onConnect = () => {
       join();
-      void qc.invalidateQueries({ queryKey: ['chat', 'messages', id] }, { cancelRefetch: false });
-      readSoon();
+      void qc.invalidateQueries({ queryKey: msgKey }, { cancelRefetch: false });
+      void qc.invalidateQueries({ queryKey: roomKey }, { cancelRefetch: false });
     };
     socket.on('CHAT_MESSAGE', onMessage);
     socket.on('CHAT_MESSAGE_DELETED', onDeleted);
     socket.on('CHAT_READ', onRead);
     socket.on('CHAT_TYPING', onTyping);
     socket.on('connect', onConnect);
+    socket.on('disconnect', onDisconnect);
+    setDisconnected(!socket.connected);
     // 연결 전 emit을 큐에 넣으면 connect 때 같은 방에 두 번 들어간다.
     if (socket.connected) join();
-    readSoon();
     return () => {
-      clearTimeout(readTimer);
+      closed = true;
+      clearTimeout(retryJoin);
       if (socket.connected) socket.emit('chat:leave', { roomId: id });
       // 가려진 동안 새 메시지·삭제가 있었을 수 있다. 복귀할 때 한 번만 다시 받는다.
       void qc.invalidateQueries({ queryKey: ['chat', 'messages', id], refetchType: 'none' });
@@ -180,29 +220,37 @@ export default function ChatRoomScreen() {
       socket.off('CHAT_READ', onRead);
       socket.off('CHAT_TYPING', onTyping);
       socket.off('connect', onConnect);
+      socket.off('disconnect', onDisconnect);
       setTyping(false);
       clearTimeout(typingTimer.current);
     };
-  }, [id, meId, active, qc, roomKey, upsert, markDeleted, markRead]);
+  }, [id, meId, active, qc, roomKey, msgKey, received, markDeleted]);
 
   const deliver = useCallback(
-    (m: PendingMessage, input: SendMessageInput) =>
-      api.chat
-        .send(id, input)
-        .then((saved) => {
-          upsert(saved);
-          setPending((ps) => ps.filter((x) => x.clientId !== m.clientId));
+    async (m: PendingMessage, input: SendMessageInput) => {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 15_000);
+      try {
+        const saved = await api.chat.send(id, input, controller.signal);
+        if (useAuthStore.getState().version !== session) return;
+        received(saved);
+        if (!getRealtime().connected || disconnected)
           void qc.invalidateQueries({ queryKey: ['chat', 'rooms'] });
-          // 첫 메시지를 보낸 뒤 맥락에 맞춰 알림 권한을 묻는다 (이미 정했으면 아무것도 하지 않는다)
-          void askPushInContext('chat');
-        })
-        .catch((e: unknown) => {
-          setPending((ps) =>
-            ps.map((x) => (x.clientId === m.clientId ? { ...x, pending: 'failed', retry: input } : x)),
-          );
+        void askPushInContext('chat').catch(() => undefined);
+      } catch (e) {
+        // 실시간으로 이미 도착한 메시지의 HTTP 응답만 끊겼다면 실패로 되돌리지 않는다.
+        if (!qc.getQueryData<PendingMessage[]>(outboxKey)?.some((x) => x.clientId === m.clientId)) return;
+        setPending((ps) =>
+          ps.map((x) => (x.clientId === m.clientId ? { ...x, pending: 'failed', retry: input } : x)),
+        );
+        if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
           Alert.alert(tr('errors.sendFailed'), errMsg(e));
-        }),
-    [id, upsert, qc, tr],
+        }
+      } finally {
+        clearTimeout(timeout);
+      }
+    },
+    [id, session, received, outboxKey, setPending, qc, tr, disconnected],
   );
 
   // 말풍선에 넘기는 콜백은 메시지를 인자로 받아 한 번만 만든다 (바뀌지 않은 말풍선은 다시 그리지 않게)
@@ -244,19 +292,28 @@ export default function ChatRoomScreen() {
 
   const onRetry = useCallback(
     (m: PendingMessage) => {
-      if (!m.retry) return;
+      if (
+        !m.retry ||
+        !qc
+          .getQueryData<PendingMessage[]>(outboxKey)
+          ?.some((x) => x.clientId === m.clientId && x.pending === 'failed')
+      )
+        return;
       setPending((ps) => ps.map((x) => (x.clientId === m.clientId ? { ...x, pending: 'sending' } : x)));
       void deliver(m, m.retry);
     },
-    [deliver],
+    [deliver, qc, outboxKey, setPending],
   );
 
-  // 목록은 메시지·보내는 중인 메시지가 바뀔 때만 다시 만든다
-  const items = useMemo(() => {
-    const server = (msgs.data?.pages.flatMap((p) => p.items) ?? []) as PendingMessage[];
-    const known = new Set(server.map((m) => m.clientId));
-    return [...pending.filter((p) => !known.has(p.clientId)).reverse(), ...server];
-  }, [msgs.data, pending]);
+  const items = useMemo(() => visibleMessages(msgs.data, pending ?? []), [msgs.data, pending]);
+  const latestReceived = items.find((m) => m.senderId !== meId)?.id;
+  const loaded = !!room.data && !!msgs.data;
+  // 첫 조회 전에는 읽음 처리하지 않는다. 재연결·폴링으로 받은 메시지도 같은 기준으로 반영한다.
+  useEffect(() => {
+    if (!active || !meId || !loaded) return;
+    const timer = setTimeout(markRead, 120);
+    return () => clearTimeout(timer);
+  }, [active, meId, loaded, latestReceived, markRead]);
   const readAt = room.data?.counterpartLastReadAt;
   const lastRead = useMemo(
     () => items.find((m) => m.senderId === meId && !m.pending && readAt && m.createdAt <= readAt)?.id,
@@ -349,6 +406,8 @@ export default function ChatRoomScreen() {
                 style: 'destructive',
                 onPress: () =>
                   void api.chat.leave(id).then(() => {
+                    qc.removeQueries({ queryKey: outboxKey, exact: true });
+                    qc.removeQueries({ queryKey: msgKey, exact: true });
                     void qc.invalidateQueries({ queryKey: ['chat', 'rooms'] });
                     goBack();
                   }),
@@ -381,7 +440,7 @@ export default function ChatRoomScreen() {
         </Pressable>
       ),
     };
-  }, [r, id, qc, roomKey, tr]);
+  }, [r, id, qc, roomKey, outboxKey, msgKey, tr]);
 
   if (!meId)
     return (
@@ -392,11 +451,27 @@ export default function ChatRoomScreen() {
       />
     );
   if (room.isPending || msgs.isPending) return <Loading variant="plain-list" />;
-  if (!r) return <Empty kind="notfound" title={tr('room.notFound')} />;
+  if (!r && room.error instanceof ApiError && room.error.status === 404) {
+    return <Empty kind="notfound" title={tr('room.notFound')} />;
+  }
+  if (!r || !msgs.data)
+    return (
+      <Empty
+        title={tr('common:state.loadFailed')}
+        action={{
+          title: tr('common:action.retry'),
+          onPress: () => {
+            if (!r) void room.refetch();
+            if (!msgs.data) void msgs.refetch();
+          },
+        }}
+      />
+    );
 
   const replyPreview = (m: PendingMessage) => chatPreview({ ...m, imageCount: m.images.length });
 
   const send = (input: Omit<SendMessageInput, 'clientId'>, preview?: Partial<ChatMessageDto>) => {
+    if (useAuthStore.getState().version !== session) return;
     const clientId = uuid();
     const replyTo = replying && {
       id: replying.id,
@@ -425,6 +500,7 @@ export default function ChatRoomScreen() {
       ...preview,
     };
     setPending((ps) => [...ps, draft]);
+    list.current?.scrollToOffset({ offset: 0, animated: false });
     setReplying(null);
     void deliver(draft, { ...input, clientId, ...(replyTo ? { replyToId: replyTo.id } : {}) });
   };
@@ -479,14 +555,7 @@ export default function ChatRoomScreen() {
     );
 
   return (
-    // 키보드만큼 아래를 비워 입력창을 키보드 바로 위에 붙인다 (헤더 높이는 automaticOffset 이 잰다).
-    // 입력창 아래 안전 영역 여백은 키보드가 덮으므로 그만큼 덜 올린다
-    <KeyboardAvoidingView
-      style={{ flex: 1, backgroundColor: t.colors.background }}
-      behavior="padding"
-      automaticOffset
-      keyboardVerticalOffset={canSend ? 8 - Math.max(insets.bottom, 8) : 0}
-    >
+    <View style={{ flex: 1, backgroundColor: t.colors.background }}>
       <Stack.Screen options={headerOptions} />
       {r.product && (
         <Link href={{ pathname: '/products/[id]', params: { id: r.product.id } }} asChild>
@@ -539,31 +608,76 @@ export default function ChatRoomScreen() {
           </Pressable>
         </Link>
       )}
-      <FlatList
-        alwaysBounceVertical={false}
-        inverted
-        data={items}
-        keyExtractor={(m) => m.id}
-        contentContainerStyle={[readable, { flexGrow: 1, padding: 16, gap: 8 }]}
-        onEndReached={() =>
-          active && msgs.hasNextPage && !msgs.isFetching && void msgs.fetchNextPage({ cancelRefetch: false })
-        }
-        renderItem={renderItem}
-        ListHeaderComponent={
-          typing ? (
-            <Text variant="small" color="muted">
-              {tr('room.typing', { name: r.counterpart.nickname })}
-            </Text>
-          ) : null
-        }
-        ListFooterComponent={
-          !msgs.hasNextPage ? (
-            <Text variant="caption" color="muted" style={{ textAlign: 'center', marginVertical: 12 }}>
-              {tr('room.safetyFooter')}
-            </Text>
-          ) : null
-        }
-      />
+      {disconnected && (
+        <Text
+          variant="caption"
+          color="muted"
+          accessibilityLiveRegion="polite"
+          style={{ textAlign: 'center', paddingVertical: 4 }}
+        >
+          {tr('reconnecting')}
+        </Text>
+      )}
+      <View style={{ flex: 1 }}>
+        <FlatList
+          ref={list}
+          testID="chat-messages"
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+          onScrollBeginDrag={() => composer.current?.closeStickers()}
+          onScroll={({ nativeEvent }) => setShowLatest(nativeEvent.contentOffset.y > 160)}
+          scrollEventThrottle={80}
+          maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 48 }}
+          alwaysBounceVertical={false}
+          inverted
+          data={items}
+          keyExtractor={messageKey}
+          contentContainerStyle={[readable, { flexGrow: 1, padding: 16, gap: 8 }]}
+          onEndReached={() =>
+            active &&
+            msgs.hasNextPage &&
+            !msgs.isFetching &&
+            void msgs.fetchNextPage({ cancelRefetch: false })
+          }
+          renderItem={renderItem}
+          ListHeaderComponent={
+            typing ? (
+              <Text variant="small" color="muted">
+                {tr('room.typing', { name: r.counterpart.nickname })}
+              </Text>
+            ) : null
+          }
+          ListFooterComponent={
+            !msgs.hasNextPage ? (
+              <Text variant="caption" color="muted" style={{ textAlign: 'center', marginVertical: 12 }}>
+                {tr('room.safetyFooter')}
+              </Text>
+            ) : null
+          }
+        />
+        {showLatest && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={tr('latest')}
+            onPress={() => list.current?.scrollToOffset({ offset: 0, animated: !t.senior })}
+            style={[
+              styles.round,
+              {
+                position: 'absolute',
+                bottom: 12,
+                right: gutter,
+                width: t.touch,
+                height: t.touch,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: t.colors.borderStrong,
+                backgroundColor: t.colors.surface,
+              },
+            ]}
+          >
+            <Icon ios="arrow.down" android="arrow_downward" color="primary" />
+          </Pressable>
+        )}
+      </View>
       {canSend && replying && (
         <Animated.View
           entering={FadeInDown.duration(160)}
@@ -631,7 +745,7 @@ export default function ChatRoomScreen() {
           }}
         />
       )}
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 

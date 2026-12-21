@@ -25,8 +25,8 @@ export const chatApi = (http: Http) => ({
   unreadCount: () => http.get<{ unreadCount: number }>('/chat/unread-count'),
   messages: (roomId: string, before?: string, signal?: AbortSignal) =>
     http.get<Page<ChatMessageDto>>(`/chat/rooms/${id(roomId)}/messages`, { before }, signal),
-  send: (roomId: string, body: SendMessageInput) =>
-    http.post<ChatMessageDto>(`/chat/rooms/${id(roomId)}/messages`, body),
+  send: (roomId: string, body: SendMessageInput, signal?: AbortSignal) =>
+    http.post<ChatMessageDto>(`/chat/rooms/${id(roomId)}/messages`, body, { signal }),
   deleteMessage: (roomId: string, messageId: string) =>
     http.delete<{ ok: true }>(`/chat/rooms/${id(roomId)}/messages/${id(messageId)}`),
   read: (roomId: string) => http.post<{ ok: true }>(`/chat/rooms/${id(roomId)}/read`),
