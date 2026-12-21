@@ -73,6 +73,7 @@ npx expo-updates codesigning:generate --key-output-directory ~/.config/hwaso/ota
 ### 앱 설정 (`apps/mobile/app.config.ts`)
 
 - `updates.url` = `EXPO_PUBLIC_API_URL` + `/ota/manifest`. API 주소가 없는 빌드(개발 빌드)는 OTA 를 끈다.
+- Metro 변환 캐시는 `EXPO_PUBLIC_*` 값별로 구분한다. 배포 전에는 아카이브의 `Expo.plist`와 `main.jsbundle`이 모두 운영 주소를 사용하는지 확인한다.
 - `runtimeVersion: { policy: 'fingerprint' }` — 네이티브 모듈·설정·패치가 바뀌면 런타임 버전이 저절로 바뀌어 옛 바이너리에 맞지 않는 번들이 내려가지 않는다. fingerprint 에는 앱 설정(환경 변수 포함)이 들어가므로 **배포는 스토어 빌드와 같은 소스·같은 `.env` 로** 해야 한다.
 - `checkAutomatically: 'ON_LOAD'`, `fallbackToCacheTimeout: 0` — 실행을 기다리게 하지 않는다. 실행할 때 확인해 뒤에서 받아 두고 **다음 실행 때** 적용한다.
 - `requestHeaders['expo-channel-name']` = `OTA_CHANNEL` (기본 `production`).

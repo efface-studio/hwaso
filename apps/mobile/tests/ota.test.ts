@@ -1,7 +1,29 @@
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { createAssetUploader } from '../scripts/ota-assets';
 import { createOtaRefresh } from '../src/lib/ota-refresh';
+
+test('테스트와 운영 주소를 번갈아 빌드할 때 변환 캐시는 같은 환경에서만 재사용한다', () => {
+  const fromApp = createRequire(import.meta.url);
+  const metro = fromApp.resolve('../metro.config.js');
+  const previous = process.env.EXPO_PUBLIC_API_URL;
+  function version(url: string) {
+    process.env.EXPO_PUBLIC_API_URL = url;
+    delete fromApp.cache[metro];
+    const config: { cacheVersion: string } = fromApp(metro);
+    return config.cacheVersion;
+  }
+  try {
+    const qa = version('http://127.0.0.1:4000/api/v1');
+    assert.notEqual(qa, version('https://shop.example/api/v1'));
+    assert.equal(qa, version('http://127.0.0.1:4000/api/v1'));
+  } finally {
+    if (previous === undefined) delete process.env.EXPO_PUBLIC_API_URL;
+    else process.env.EXPO_PUBLIC_API_URL = previous;
+    delete fromApp.cache[metro];
+  }
+});
 
 const idle = {
   isChecking: false,
