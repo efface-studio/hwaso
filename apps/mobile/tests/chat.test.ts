@@ -16,7 +16,7 @@ import {
   visibleMessages,
   type PendingMessage,
 } from '../src/components/chat/history';
-import { STICKERS, stickerFor } from '../src/components/chat/stickers';
+import { STICKERS, stickerFor, stickerLayout } from '../src/components/chat/stickers';
 import ko from '../src/i18n/locales/ko/chat';
 import en from '../src/i18n/locales/en/chat';
 import ja from '../src/i18n/locales/ja/chat';
@@ -41,6 +41,35 @@ test('소담이 10종은 앱에 내장되고 구버전·답장·알림에는 읽
   }
   assert.equal(stickerFor(null), undefined);
   assert.equal(stickerFor('[소담이] 아직 없는 그림'), undefined);
+});
+
+test('일반 iPhone에서 소담이 10개는 3열 4줄이고 패널만 스크롤한다', () => {
+  for (const width of [360, 375, 390, 393, 402, 414, 430, 440]) {
+    const available = width - 16;
+    const { columns, cell, trayHeight, scrollable } = stickerLayout(available, 812);
+    assert.equal(columns, 3);
+    assert.equal(Math.ceil(STICKERS.length / columns), 4);
+    assert.ok(cell - 16 > Math.floor(available / 5) - 10);
+    assert.ok(trayHeight > cell * 2 && trayHeight < cell * 3);
+    assert.ok(scrollable);
+  }
+});
+
+test('화면이 좁거나 넓어져도 열이 넘치지 않고 공간이 충분하면 스크롤하지 않는다', () => {
+  for (const [width, height, expected] of [
+    [320, 568, 2],
+    [375, 667, 3],
+    [480, 800, 4],
+    [600, 960, 5],
+    [1024, 1366, 5],
+  ] as const) {
+    const available = Math.min(720, width) - 16;
+    const { columns, cell, trayHeight, scrollable } = stickerLayout(available, height);
+    assert.equal(columns, expected);
+    assert.ok(cell * columns <= available);
+    assert.ok(trayHeight <= height * 0.37);
+    assert.equal(scrollable, columns < 5);
+  }
 });
 
 type Pages = InfiniteData<Page<ChatMessageDto>>;

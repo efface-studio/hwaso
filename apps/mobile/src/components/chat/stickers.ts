@@ -19,3 +19,14 @@ const byBody = new Map<string, Sticker>(STICKERS.map((sticker) => [sticker.body,
 export function stickerFor(body: string | null) {
   return body ? byBody.get(body) : undefined;
 }
+
+/** 입력창 안쪽 폭 기준. 휴대폰은 보통 3열, 작은 화면은 2열, 넓은 화면은 최대 5열이다. */
+export function stickerLayout(availableWidth: number, windowHeight: number) {
+  const columns = Math.max(2, Math.min(5, Math.floor(availableWidth / 110)));
+  const cell = Math.min(140, Math.floor(availableWidth / columns));
+  const rows = Math.ceil(STICKERS.length / columns);
+  // 대화가 보이도록 높이를 제한하고, 스크롤할 수 있으면 다음 줄 일부가 보이게 한다.
+  const contentHeight = rows * cell + 8;
+  const trayHeight = Math.min(contentHeight, Math.floor(windowHeight * 0.37), Math.floor(cell * 2.5) + 8);
+  return { columns, cell, trayHeight, scrollable: trayHeight < contentHeight };
+}

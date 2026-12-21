@@ -1,7 +1,7 @@
 import { CHAT_MESSAGE_MAX, containsProhibited } from '@shop/shared';
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
-import { BackHandler, Keyboard, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { BackHandler, Keyboard, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -11,7 +11,7 @@ import { getRealtime } from '@/lib/realtime';
 import { useTheme } from '@/theme';
 import { useLayout, useReadableGutter } from '@/hooks/use-layout';
 import { StickerImage } from './sticker-image';
-import { STICKERS } from './stickers';
+import { STICKERS, stickerLayout } from './stickers';
 
 export type ComposerHandle = {
   focus: () => void;
@@ -45,8 +45,7 @@ export function Composer({
   const [stickers, setStickers] = useState(false);
   const tray = useSharedValue(0);
   const bottom = Math.max(insets.bottom - 8, 0);
-  const cell = Math.min(96, Math.floor((width - gutter * 2) / 5));
-  const trayHeight = cell * 2 + 8;
+  const { columns, cell, trayHeight, scrollable } = stickerLayout(width - gutter * 2, windowHeight);
   useEffect(() => {
     tray.value = withTiming(stickers ? trayHeight : 0, { duration: t.senior ? 0 : 170 });
     if (!stickers) return;
@@ -207,7 +206,14 @@ export function Composer({
       </View>
       <Animated.View style={[styles.dock, dock]}>
         {stickers && (
-          <View style={[styles.grid, { width: cell * 5, height: trayHeight }]}>
+          <ScrollView
+            testID="sticker-tray"
+            style={[styles.tray, { width: cell * columns, height: trayHeight }]}
+            contentContainerStyle={styles.grid}
+            scrollEnabled={scrollable}
+            keyboardShouldPersistTaps="handled"
+            contentInsetAdjustmentBehavior="never"
+          >
             {STICKERS.map((sticker) => (
               <Pressable
                 key={sticker.id}
@@ -224,10 +230,10 @@ export function Composer({
                   pressed && { backgroundColor: t.colors.primarySoft },
                 ]}
               >
-                <StickerImage sticker={sticker} size={cell - 10} preview />
+                <StickerImage sticker={sticker} size={cell - 16} preview />
               </Pressable>
             ))}
-          </View>
+          </ScrollView>
         )}
       </Animated.View>
     </>
@@ -248,6 +254,7 @@ const styles = StyleSheet.create({
   input: { flex: 1, paddingLeft: 14, paddingRight: 2, textAlignVertical: 'top' },
   pressed: { opacity: 0.6 },
   dock: { overflow: 'hidden', alignItems: 'center' },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', paddingTop: 4 },
+  tray: { flexGrow: 0, flexShrink: 0 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', paddingVertical: 4 },
   cell: { alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
 });
